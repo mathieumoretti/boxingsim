@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/redis/go-redis/v9"
 	"github.com/mormm/boxing/internal/boxer"
 	"github.com/mormm/boxing/internal/db"
 	"github.com/mormm/boxing/internal/domain"
@@ -19,6 +18,7 @@ import (
 	"github.com/mormm/boxing/internal/platform/logger"
 	"github.com/mormm/boxing/internal/service"
 	"github.com/mormm/boxing/internal/store"
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -54,18 +54,18 @@ func TestRankings_E2E_FightCompletionUpdates(t *testing.T) {
 	var boxer2 *model.Boxer
 	t.Run("CreateBoxersWithKnownRecords", func(t *testing.T) {
 		boxer1 = &model.Boxer{
-			UserID:   userID,
-			Name:     "Rankings Test Boxer Alpha",
-			Energy:   100.0,
-			Health:   100.0,
-			Strength: 75.0,
-			Defense:  65.0,
-			Agility:  80.0,
-			Level:    5,
-			Wins:     3,
-			Losses:   1,
-			Draws:    0,
-			Knockouts: 2,
+			UserID:     userID,
+			Name:       "Rankings Test Boxer Alpha",
+			Energy:     100.0,
+			Health:     100.0,
+			Strength:   75.0,
+			Defense:    65.0,
+			Agility:    80.0,
+			Level:      5,
+			Wins:       3,
+			Losses:     1,
+			Draws:      0,
+			Knockouts:  2,
 			Experience: 450.0,
 		}
 
@@ -75,18 +75,18 @@ func TestRankings_E2E_FightCompletionUpdates(t *testing.T) {
 		t.Logf("Created boxer Alpha with ID: %d (3-1-0 record)", boxer1.ID)
 
 		boxer2 = &model.Boxer{
-			UserID:   userID,
-			Name:     "Rankings Test Boxer Beta",
-			Energy:   100.0,
-			Health:   100.0,
-			Strength: 70.0,
-			Defense:  70.0,
-			Agility:  75.0,
-			Level:    5,
-			Wins:     2,
-			Losses:   2,
-			Draws:    1,
-			Knockouts: 1,
+			UserID:     userID,
+			Name:       "Rankings Test Boxer Beta",
+			Energy:     100.0,
+			Health:     100.0,
+			Strength:   70.0,
+			Defense:    70.0,
+			Agility:    75.0,
+			Level:      5,
+			Wins:       2,
+			Losses:     2,
+			Draws:      1,
+			Knockouts:  1,
 			Experience: 400.0,
 		}
 
@@ -480,10 +480,10 @@ func TestRankings_ForceRecalculate(t *testing.T) {
 
 		for i := 1; i <= boxerCount; i++ {
 			// Create varied boxer records for realistic ranking scenarios
-			wins := (i * 7) % 15       // Varies: 0-14 wins
-			losses := (i * 3) % 8      // Varies: 0-7 losses
-			draws := (i * 2) % 3       // Varies: 0-2 draws
-			level := 1 + (i % 10)      // Levels 1-10
+			wins := (i * 7) % 15               // Varies: 0-14 wins
+			losses := (i * 3) % 8              // Varies: 0-7 losses
+			draws := (i * 2) % 3               // Varies: 0-2 draws
+			level := 1 + (i % 10)              // Levels 1-10
 			strength := float64(50 + (i*3)%50) // Strength 50-99
 
 			boxer := &model.Boxer{
