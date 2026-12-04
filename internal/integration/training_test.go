@@ -649,7 +649,7 @@ func TestScheduledEventStoreGetPendingByBoxerIDAndType(t *testing.T) {
 		BoxerID:   boxer.ID,
 		EventType: model.EventTypeRest,
 		EventTime: now.Add(-1 * time.Hour), // Past time means it would have been processed
-		Processed: true, // Marked as processed
+		Processed: true,                    // Marked as processed
 		EventData: []byte(`{"rest_hours": 2}`),
 	}
 	if err := scheduledEventStore.Create(ctx, pastRestEvent); err != nil {

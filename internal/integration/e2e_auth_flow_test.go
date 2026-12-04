@@ -97,10 +97,10 @@ func TestE2E_AuthenticationFlow_Positive(t *testing.T) {
 	// Step 1: Register new user
 	t.Run("Step1_RegisterNewUser", func(t *testing.T) {
 		registerBody := map[string]string{
-			"username":           testUsername,
-			"email":              testEmail,
-			"password":           testPassword,
-			"confirm_password":   testPassword,
+			"username":         testUsername,
+			"email":            testEmail,
+			"password":         testPassword,
+			"confirm_password": testPassword,
 		}
 
 		bodyBytes, err := json.Marshal(registerBody)

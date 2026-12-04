@@ -279,9 +279,9 @@ func TestAuth_RegisterLogin_Flow(t *testing.T) {
 
 	// Register a new user
 	registerBody := map[string]string{
-		"username":       "testuser_" + t.Name(),
-		"email":          "test@example.com",
-		"password":       "password123",
+		"username":         "testuser_" + t.Name(),
+		"email":            "test@example.com",
+		"password":         "password123",
 		"confirm_password": "password123",
 	}
 

@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mormm/boxing/internal/db"
 	"github.com/mormm/boxing/internal/boxer"
+	"github.com/mormm/boxing/internal/db"
 	"github.com/mormm/boxing/internal/domain"
 	"github.com/mormm/boxing/internal/fight"
 	"github.com/mormm/boxing/internal/model"
@@ -227,7 +227,7 @@ func TestFightSimulateEventProcessing(t *testing.T) {
 
 		// Verify fight data contains round information
 		if len(fight.Data) > 0 {
-			
+
 			if len(fight.Data) > 0 {
 				if round, ok := fight.Data["round"].(float64); ok {
 					t.Logf("Fight lasted %d rounds", int(round))
