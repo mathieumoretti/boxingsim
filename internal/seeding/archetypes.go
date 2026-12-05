@@ -144,35 +144,28 @@ func GetArchetypeByName(name string) *FighterArchetype {
 	return nil
 }
 
-// RandomArchetype returns a random archetype with weighted distribution.
-// Common archetypes (All-Rounder, Brawler, Technician) are more frequent.
-func RandomArchetype() FighterArchetype {
-	// Weighted probabilities for realistic distribution
-	weights := []float64{
-		0.15, // Brawler - common
-		0.15, // Technician - common
-		0.10, // Tank - moderately common
-		0.05, // Glass Cannon - rare
-		0.20, // All-Rounder - very common
-		0.10, // Counterpuncher - moderately common
-		0.08, // Speedster - less common
-		0.10, // Warrior - moderately common
-		0.05, // Defensive Specialist - rare
-		0.02, // Pressure Fighter - very rare
-	}
+// archetypeWeights is the weighted distribution for the 10 archetypes,
+// parallel to Archetypes by index.
+var archetypeWeights = []float64{0.15, 0.15, 0.10, 0.05, 0.20, 0.10, 0.08, 0.10, 0.05, 0.02}
 
-	randVal := randFloat64()
+// pickArchetype maps a draw r in [0,1) to an archetype using the weighted
+// table. Pure in r: the same r always returns the same archetype.
+func pickArchetype(r float64) FighterArchetype {
 	cumulative := 0.0
-
-	for i, weight := range weights {
-		cumulative += weight
-		if randVal < cumulative {
+	for i, w := range archetypeWeights {
+		cumulative += w
+		if r < cumulative {
 			return Archetypes[i]
 		}
 	}
-
-	return Archetypes[4] // Default to All-Rounder if something goes wrong
+	return Archetypes[4] // All-Rounder fallback (unchanged from today)
 }
+
+// RandomArchetype returns a random archetype with the weighted distribution.
+func RandomArchetype() FighterArchetype { return pickArchetype(randFloat64()) }
+
+// ValidArchetype reports whether name is in the closed archetype vocabulary.
+func ValidArchetype(name string) bool { return GetArchetypeByName(name) != nil }
 
 // CalculateStat calculates a stat value based on level, archetype, and base ranges.
 // Level 1 boxers start at 20-40 range, max level (50) capped at 80-95.
