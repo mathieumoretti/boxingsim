@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"log"
@@ -12,8 +13,15 @@ import (
 	"github.com/mormm/boxing/internal/seeding"
 )
 
-// SeedDatabase populates the database with sample data for demonstration purposes.
+// SeedDatabase populates the database with sample data. It seeds with the
+// default world seed; use SeedDatabaseWithSeed to seed explicitly.
 func SeedDatabase(db *sql.DB, mode string, count int) error {
+	return SeedDatabaseWithSeed(db, mode, count, seeding.DefaultWorldSeed)
+}
+
+// SeedDatabaseWithSeed populates the database, threading worldSeed into the
+// AI-population path so personas are reproducible (MAT-180).
+func SeedDatabaseWithSeed(db *sql.DB, mode string, count int, worldSeed int64) error {
 	fmt.Println("Seeding database with sample data (mode:", mode+")...")
 
 	authService := auth.NewAuthService(nil) // nil config is fine - we just need password hashing functionality
@@ -24,7 +32,7 @@ func SeedDatabase(db *sql.DB, mode string, count int) error {
 	case "development", "dev":
 		return seedDevelopmentData(db, authService)
 	case "population":
-		return seedAIPopulationWithCount(db, authService, count)
+		return seedAIPopulationWithCount(db, authService, count, worldSeed)
 	default:
 		fmt.Println("Unknown mode:", mode+", using 'reference' as default")
 		return seedReferenceData(db, authService)
@@ -290,7 +298,7 @@ func updateExistingUserData(db *sql.DB, authService *auth.AuthService, userData 
 }
 
 // seedAIPopulationWithCount generates AI-controlled boxers for the population.
-func seedAIPopulationWithCount(db *sql.DB, authService *auth.AuthService, count int) error {
+func seedAIPopulationWithCount(db *sql.DB, authService *auth.AuthService, count int, worldSeed int64) error {
 	fmt.Println("Seeding with AI boxer population...")
 
 	// Create or retrieve admin user to own the AI boxers
@@ -315,6 +323,7 @@ func seedAIPopulationWithCount(db *sql.DB, authService *auth.AuthService, count 
 	successCount := 0
 	failCount := 0
 
+	ctx := context.Background()
 	for _, boxerCreate := range boxerCreates {
 		// Check if boxer already exists by name (idempotent seeding)
 		existingBoxers, _ := ListBoxerByName(db, boxerCreate.Name)
@@ -328,6 +337,15 @@ func seedAIPopulationWithCount(db *sql.DB, authService *auth.AuthService, count 
 			log.Printf("Warning: Failed to create AI boxer %s: %v", boxerCreate.Name, err)
 			failCount++
 			continue
+		}
+
+		// Record this AI boxer's stable, reproducible persona (MAT-180). Best-effort:
+		// a failure must not abort the seed (warn + continue, as above). Written with a
+		// raw *sql.DB statement because internal/db cannot import internal/store
+		// (import cycle) — see Global Constraints.
+		persona := seeding.GeneratePersona(worldSeed, createdBoxer.ID)
+		if err := upsertPersonaRow(db, ctx, &persona); err != nil {
+			log.Printf("Warning: failed to write persona for AI boxer %s: %v", boxerCreate.Name, err)
 		}
 
 		successCount++
@@ -349,4 +367,24 @@ func seedAIPopulationWithCount(db *sql.DB, authService *auth.AuthService, count 
 	}
 
 	return nil
+}
+
+// upsertPersonaRow writes or refreshes one AI boxer's persona row (MAT-180).
+// Raw SQL here because internal/db cannot import internal/store (that would be a
+// store->db->store import cycle). Mirrors store.PersonaStore.UpsertTx — keep the
+// two statements in sync if the personas schema changes.
+func upsertPersonaRow(db *sql.DB, ctx context.Context, p *model.Persona) error {
+	_, err := db.ExecContext(ctx, `
+		INSERT INTO personas (boxer_id, archetype, aggression, discipline, ambition, caution, potential, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+		ON CONFLICT (boxer_id) DO UPDATE SET
+			archetype  = EXCLUDED.archetype,
+			aggression = EXCLUDED.aggression,
+			discipline = EXCLUDED.discipline,
+			ambition   = EXCLUDED.ambition,
+			caution    = EXCLUDED.caution,
+			potential  = EXCLUDED.potential,
+			updated_at = now()`,
+		p.BoxerID, p.Archetype, p.Aggression, p.Discipline, p.Ambition, p.Caution, p.Potential)
+	return err
 }
