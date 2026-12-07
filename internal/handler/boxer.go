@@ -21,7 +21,8 @@ type BoxerHandler struct {
 }
 
 func NewBoxerHandler(boxerStore *store.BoxerStore, scheduledEventStore *store.ScheduledEventStore,
-	personaStore *store.PersonaStore) *BoxerHandler {
+	personaStore *store.PersonaStore,
+) *BoxerHandler {
 	return &BoxerHandler{
 		boxerStore:          boxerStore,
 		scheduledEventStore: scheduledEventStore,
