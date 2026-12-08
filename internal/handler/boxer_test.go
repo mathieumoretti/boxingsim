@@ -2,19 +2,22 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/mormm/boxing/internal/auth"
+	db "github.com/mormm/boxing/internal/db"
 	"github.com/mormm/boxing/internal/model"
+	"github.com/mormm/boxing/internal/store"
 	"github.com/stretchr/testify/assert"
 )
 
 func TestBoxerHandler_CreateBoxer(t *testing.T) {
 	// Test with a valid boxer creation request
-	handler := NewBoxerHandler(nil, nil) // Using nil stores for this test - we're just testing request parsing
+	handler := NewBoxerHandler(nil, nil, nil) // Using nil stores for this test - we're just testing request parsing
 
 	boxerCreate := map[string]interface{}{
 		"name":       "Test Boxer",
@@ -44,7 +47,7 @@ func TestBoxerHandler_CreateBoxer(t *testing.T) {
 
 func TestBoxerHandler_GetBoxer(t *testing.T) {
 	// Test with valid ID
-	handler := NewBoxerHandler(nil, nil) // Using nil stores for this test - we're just testing request parsing
+	handler := NewBoxerHandler(nil, nil, nil) // Using nil stores for this test - we're just testing request parsing
 
 	req := httptest.NewRequest("GET", "/boxers/1", nil)
 	w := httptest.NewRecorder()
@@ -57,7 +60,7 @@ func TestBoxerHandler_GetBoxer(t *testing.T) {
 
 func TestBoxerHandler_UpdateBoxer(t *testing.T) {
 	// Test with a valid boxer update request
-	handler := NewBoxerHandler(nil, nil) // Using nil stores for this test - we're just testing request parsing
+	handler := NewBoxerHandler(nil, nil, nil) // Using nil stores for this test - we're just testing request parsing
 
 	boxerUpdate := map[string]interface{}{
 		"name":     "Updated Boxer",
@@ -80,7 +83,7 @@ func TestBoxerHandler_UpdateBoxer(t *testing.T) {
 
 func TestBoxerHandler_GetBoxersByUserID(t *testing.T) {
 	// Test with valid user ID
-	handler := NewBoxerHandler(nil, nil) // Using nil stores for this test
+	handler := NewBoxerHandler(nil, nil, nil) // Using nil stores for this test
 
 	req := httptest.NewRequest("GET", "/users/1/boxers", nil)
 
@@ -94,4 +97,76 @@ func TestBoxerHandler_GetBoxersByUserID(t *testing.T) {
 
 	// We expect OK status since we have an implementation now (stub response)
 	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestBoxerResponse_PersonaJSON(t *testing.T) {
+	// Player boxer: nil persona must serialise as "persona":null (key present).
+	j, err := json.Marshal(model.BoxerResponse{ID: 1, Persona: nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(j, []byte(`"persona":null`)) {
+		t.Fatalf("nil persona must serialise as null, got %s", j)
+	}
+
+	// AI boxer: set persona must serialise as an object.
+	p := &model.Persona{BoxerID: 1, Archetype: "Brawler", Aggression: 80, Potential: 90}
+	j2, err := json.Marshal(model.BoxerResponse{ID: 1, Persona: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(j2, []byte(`"persona":{"boxer_id":1,"archetype":"Brawler"`)) {
+		t.Fatalf("set persona must serialise as an object, got %s", j2)
+	}
+}
+
+func TestBoxerHandler_PersonaEnrichment(t *testing.T) {
+	testDB, _ := db.FreshDatabaseWithMigrations(t, "boxer_persona", true)
+	if testDB == nil {
+		t.Skip("FreshDatabase returned nil - PostgreSQL not available")
+	}
+	ctx := context.Background()
+
+	mkBoxer := func(name string) *model.Boxer {
+		var uid int
+		if err := testDB.QueryRowContext(ctx,
+			`INSERT INTO users (username, email, hashed_password, created_at, updated_at)
+			 VALUES ($1, $2, $3, NOW(), NOW()) RETURNING id`,
+			"persona_"+name, name+"@example.com", "hashed").Scan(&uid); err != nil {
+			t.Fatalf("create user: %v", err)
+		}
+		b := &model.Boxer{UserID: uid, Name: name, Health: 100, Energy: 100, Strength: 70, Defense: 60, Agility: 80, Level: 1}
+		if err := store.NewBoxerStore(testDB).Create(ctx, b); err != nil {
+			t.Fatalf("create boxer: %v", err)
+		}
+		return b
+	}
+
+	playerBoxer := mkBoxer("player")
+	aiBoxer := mkBoxer("ai")
+	ps := store.NewPersonaStore(testDB)
+	if err := ps.Upsert(ctx, &model.Persona{BoxerID: aiBoxer.ID, Archetype: "Brawler", Aggression: 80, Discipline: 40, Ambition: 60, Caution: 30, Potential: 90}); err != nil {
+		t.Fatalf("Upsert: %v", err)
+	}
+
+	h := NewBoxerHandler(store.NewBoxerStore(testDB), nil, ps)
+
+	gotPlayer, err := h.enrichBoxerResponse(ctx, playerBoxer)
+	if err != nil {
+		t.Fatalf("enrich player: %v", err)
+	}
+	if gotPlayer.Persona != nil {
+		t.Fatalf("player boxer should have nil persona, got %+v", gotPlayer.Persona)
+	}
+
+	gotAI, err := h.enrichBoxerResponse(ctx, aiBoxer)
+	if err != nil {
+		t.Fatalf("enrich AI: %v", err)
+	}
+	if gotAI.Persona == nil {
+		t.Fatal("AI boxer should have a persona")
+	}
+	if gotAI.Persona.Archetype != "Brawler" || gotAI.Persona.Potential != 90 {
+		t.Fatalf("AI persona mismatch: %+v", gotAI.Persona)
+	}
 }

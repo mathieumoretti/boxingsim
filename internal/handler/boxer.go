@@ -17,12 +17,16 @@ import (
 type BoxerHandler struct {
 	boxerStore          *store.BoxerStore
 	scheduledEventStore *store.ScheduledEventStore
+	personaStore        *store.PersonaStore // nil-safe: if nil, persona stays null
 }
 
-func NewBoxerHandler(boxerStore *store.BoxerStore, scheduledEventStore *store.ScheduledEventStore) *BoxerHandler {
+func NewBoxerHandler(boxerStore *store.BoxerStore, scheduledEventStore *store.ScheduledEventStore,
+	personaStore *store.PersonaStore,
+) *BoxerHandler {
 	return &BoxerHandler{
 		boxerStore:          boxerStore,
 		scheduledEventStore: scheduledEventStore,
+		personaStore:        personaStore,
 	}
 }
 
@@ -77,6 +81,14 @@ func (h *BoxerHandler) enrichBoxerResponse(ctx context.Context, boxer *model.Box
 	if boxer.ForcedRestUntil != nil && now.Before(*boxer.ForcedRestUntil) {
 		response.HasActiveRest = true
 		response.NextAvailableTraining = boxer.ForcedRestUntil
+	}
+
+	// Populate the persona for AI boxers (MAT-180). Nil-safe: a player boxer
+	// (no persona row) or a nil personaStore leaves response.Persona == nil.
+	if h.personaStore != nil {
+		if p, err := h.personaStore.GetByBoxerID(ctx, boxer.ID); err == nil {
+			response.Persona = &p
+		}
 	}
 
 	return response, nil

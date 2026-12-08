@@ -804,7 +804,7 @@ func setupE2ERouter(cfg *config.Config, testDB *sql.DB) *mux.Router {
 	fightSvc := service.NewFightService(fightStore, boxerStore, eventStore, recoverySvc, worldClockModel, cfg, testDB)
 
 	// Create handlers (BoxerHandler now only takes boxerStore and scheduledEventStore per refactoring)
-	boxerHandler := handler.NewBoxerHandler(boxerStore, eventStore)
+	boxerHandler := handler.NewBoxerHandler(boxerStore, eventStore, nil)
 	authHandler := handler.NewAuthHandlerWithConfig(&database.PostgresDB{DB: testDB}, cfg) // Use test config with JWT secret
 	fightHandler := handler.NewFightHandler(fightSvc, worldClockModel, cfg, testDB)
 

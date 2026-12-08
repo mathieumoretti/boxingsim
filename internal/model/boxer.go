@@ -76,6 +76,7 @@ type BoxerResponse struct {
 	Draws                 int        `json:"draws"`
 	Knockouts             int        `json:"knockouts"`
 	KnockdownsSuffered    int        `json:"knockdowns_suffered"`
+	Persona               *Persona   `json:"persona"` // nil for player boxers
 	IsOnForcedRecovery    bool       `json:"is_on_forced_recovery"`
 	NeedsMedicalAttention bool       `json:"needs_medical_attention"`
 	HasActiveRest         bool       `json:"has_active_rest"`
