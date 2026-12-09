@@ -37,15 +37,14 @@ func (s CareerStage) String() string {
 // The rules are evaluated top to bottom and the first match wins; this ordering
 // is the contract:
 //
-//  1. age >= 38                                     -> veteran (oldest first)
-//  2. age <= 21 && totalFights < 10                 -> rookie (young and unproven)
-//  3. age >= 22 && level >= 20 && totalFights >= 40 -> established
-//  4. level >= 10 || totalFights >= 25              -> rising
-//  5. otherwise                                     -> contender
+//  1. age >= 38                          -> veteran (oldest first)
+//  2. age <= 21 && totalFights < 10      -> rookie (young and unproven)
+//  3. level >= 20 && totalFights >= 40   -> established
+//  4. level >= 10 || totalFights >= 25   -> rising
+//  5. otherwise                          -> contender
 //
-// A boxer in the rookie age band (age <= 21) can be at most a rising star no
-// matter how high their level or fight record; only once past that band can they
-// be classified as established.
+// Note that rule 3 carries no age guard: a 21-year-old with 50 fights is not
+// Rookie (they have fought 10+ times) but is classified as Established.
 func ClassifyStage(age, level, totalFights int) CareerStage {
 	if age >= 38 {
 		return StageVeteran
@@ -53,7 +52,7 @@ func ClassifyStage(age, level, totalFights int) CareerStage {
 	if age <= 21 && totalFights < 10 {
 		return StageRookie
 	}
-	if age >= 22 && level >= 20 && totalFights >= 40 {
+	if level >= 20 && totalFights >= 40 {
 		return StageEstablished
 	}
 	if level >= 10 || totalFights >= 25 {

@@ -15,7 +15,7 @@ func TestClassifyStage(t *testing.T) {
 	}{
 		{"young with no experience is rookie", 18, 1, 0, StageRookie},
 		{"rookie age band with fewer than 10 fights", 21, 1, 9, StageRookie},
-		{"rookie age band with high stats is not rookie", 21, 30, 50, StageRising},
+		{"21-year-old with 50 fights is not rookie but established", 21, 30, 50, StageEstablished},
 		{"past rookie band with low stats falls back to contender", 22, 1, 9, StageContender},
 		{"level at least 10 makes rising", 25, 12, 15, StageRising},
 		{"below rising thresholds falls back to contender", 26, 8, 20, StageContender},
