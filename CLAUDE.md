@@ -197,6 +197,10 @@ npm test         # Jest component tests
 - **Phase 2 (Stabilization, MAT-110–137)** ✅ — backend/frontend/DB/test/UI audits, standardized errors + transactions + worker hardening, design tokens + UI component library + full Tailwind migration, CI/CD quality gates, E2E gameplay regression test (MAT-135), zombie-event prevention/cleanup (MAT-138/143)
 - **Phase 3 ("A Living Boxing World", P-MAT-8, MAT-178–208)** 🚧 — in progress (5 workstream milestones; track via Linear)
 
+## Local Environment
+* This machine runs Claude Code against a **local model only** (~128k context, ~24GB VRAM). Never dispatch subagents with an Anthropic model override (`haiku`/`sonnet`/`opus`) — those models don't exist here and the dispatch fails; omit the model so subagents inherit the session's local model.
+* Run subagents **sequentially** (one at a time); parallel dispatch exhausts VRAM.
+
 ## Common Issues
 
 ### "role 'boxing' does not exist"
