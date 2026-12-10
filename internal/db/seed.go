@@ -7,6 +7,7 @@ import (
 	"log"
 	"math/rand"
 	"strings"
+	"time"
 
 	"github.com/mormm/boxing/internal/auth"
 	"github.com/mormm/boxing/internal/model"
@@ -313,18 +314,30 @@ func seedAIPopulationWithCount(db *sql.DB, authService *auth.AuthService, count 
 	}
 	fmt.Printf("Generating %d AI boxers...\n", count)
 
-	// Use the seeding package to generate boxer creation requests
-	boxerCreates, err := seeding.GenerateBoxersForSeeding(count, adminUser.ID)
-	if err != nil {
-		return fmt.Errorf("failed to generate AI population: %w", err)
-	}
+	// Use the population generator (MAT-180): same boxer data and RNG stream
+	// as before, but AIBoxer keeps level/career accessible (MAT-185) and the
+	// loop builds the BoxerCreate per boxer via ToBoxerCreate.
+	aiBoxers := seeding.NewPopulationGenerator().GenerateAIPopulation(count, adminUser.ID)
 
 	// Create each boxer in the database
 	successCount := 0
 	failCount := 0
 
 	ctx := context.Background()
-	for _, boxerCreate := range boxerCreates {
+
+	// Age records anchor to the world clock (MAT-182): fetch the current game
+	// time once before the loop. Best-effort — a missing/unreadable clock
+	// falls back to the wall clock with a warning instead of failing the seed.
+	asOf := time.Now()
+	if gt, gtErr := (&model.WorldClockModel{}).GetCurrentGameTime(ctx, db); gtErr == nil && !gt.IsZero() {
+		asOf = gt
+	} else if gtErr != nil {
+		log.Printf("Warning: game time unavailable, using wall clock for age_as_of: %v", gtErr)
+	}
+
+	for _, aiBoxer := range aiBoxers {
+		boxerCreate := aiBoxer.ToBoxerCreate()
+
 		// Check if boxer already exists by name (idempotent seeding)
 		existingBoxers, _ := ListBoxerByName(db, boxerCreate.Name)
 		if len(existingBoxers) > 0 {
@@ -346,6 +359,14 @@ func seedAIPopulationWithCount(db *sql.DB, authService *auth.AuthService, count 
 		persona := seeding.GeneratePersona(worldSeed, createdBoxer.ID)
 		if err := upsertPersonaRow(db, ctx, &persona); err != nil {
 			log.Printf("Warning: failed to write persona for AI boxer %s: %v", boxerCreate.Name, err)
+		}
+
+		// Record this AI boxer's seeded age + its world-clock anchor (MAT-182).
+		// Best-effort, same warn-and-continue semantics as the persona write.
+		age := seeding.GenerateAge(worldSeed, createdBoxer.ID, createdBoxer.Level,
+			createdBoxer.Wins+createdBoxer.Losses+createdBoxer.Draws)
+		if err := setBoxerAge(db, ctx, createdBoxer.ID, age, asOf); err != nil {
+			log.Printf("Warning: failed to set age for AI boxer %s: %v", boxerCreate.Name, err)
 		}
 
 		successCount++
@@ -386,5 +407,14 @@ func upsertPersonaRow(db *sql.DB, ctx context.Context, p *model.Persona) error {
 			potential  = EXCLUDED.potential,
 			updated_at = now()`,
 		p.BoxerID, p.Archetype, p.Aggression, p.Discipline, p.Ambition, p.Caution, p.Potential)
+	return err
+}
+
+// setBoxerAge writes one AI boxer's seeded age and its world-clock anchor
+// (MAT-182). Raw SQL here for the same import-cycle reason as upsertPersonaRow.
+func setBoxerAge(db *sql.DB, ctx context.Context, boxerID int, age int, asOf time.Time) error {
+	_, err := db.ExecContext(ctx, `
+		UPDATE boxers SET age = $1, age_as_of = $2, updated_at = now() WHERE id = $3`,
+		age, asOf, boxerID)
 	return err
 }

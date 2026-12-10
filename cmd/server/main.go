@@ -122,7 +122,7 @@ func main() {
 	var consumableHandler *handler.ConsumableHandler
 
 	if dbConn != nil {
-		boxerHandler = handler.NewBoxerHandler(boxerStore, scheduledEventStore, store.NewPersonaStore(dbConn.DB))
+		boxerHandler = handler.NewBoxerHandler(boxerStore, scheduledEventStore, store.NewPersonaStore(dbConn.DB), dbConn.DB)
 		trainingHandler = handler.NewTrainingHandler(
 			boxerStore,
 			trainingTypeStore,

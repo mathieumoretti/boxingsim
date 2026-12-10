@@ -75,22 +75,27 @@ func (s *BoxerStore) GetByID(ctx context.Context, id domain.BoxerID) (*model.Box
 		       experience, level, fatigue_score, forced_rest_until,
 		       forced_recovery_until, next_available_at,
 		       wins, losses, draws, knockouts, knockdowns_suffered,
-		       created_at, updated_at
+		       created_at, updated_at, age, age_as_of
 		FROM boxers WHERE id = $1`
 
 	row := s.db.QueryRowContext(ctx, query, int(id))
 
 	boxer := &model.Boxer{}
+	var ageAsOf sql.NullTime
 	err := row.Scan(
 		&boxer.ID, &boxer.UserID, &boxer.Name, &boxer.Nickname, &boxer.PositionX, &boxer.PositionY,
 		&boxer.Health, &boxer.Energy, &boxer.Strength, &boxer.Defense, &boxer.Agility,
 		&boxer.Experience, &boxer.Level, &boxer.FatigueScore, &boxer.ForcedRestUntil,
 		&boxer.ForcedRecoveryUntil, &boxer.NextAvailableAt,
 		&boxer.Wins, &boxer.Losses, &boxer.Draws, &boxer.Knockouts, &boxer.KnockdownsSuffered,
-		&boxer.CreatedAt, &boxer.UpdatedAt,
+		&boxer.CreatedAt, &boxer.UpdatedAt, &boxer.Age, &ageAsOf,
 	)
 	if err != nil {
 		return nil, err
+	}
+	if ageAsOf.Valid {
+		t := ageAsOf.Time
+		boxer.AgeAsOf = &t
 	}
 
 	return boxer, nil
@@ -108,22 +113,27 @@ func (s *BoxerStore) GetByIDWithLock(ctx context.Context, id domain.BoxerID) (*m
 		       health, energy, strength, defense, agility,
 		       experience, level, fatigue_score, forced_rest_until,
 		       wins, losses, draws, knockouts, knockdowns_suffered,
-		       created_at, updated_at
+		       created_at, updated_at, age, age_as_of
 		FROM boxers WHERE id = $1
 		FOR UPDATE`
 
 	row := s.db.QueryRowContext(ctx, query, int(id))
 
 	boxer := &model.Boxer{}
+	var ageAsOf sql.NullTime
 	err := row.Scan(
 		&boxer.ID, &boxer.UserID, &boxer.Name, &boxer.Nickname, &boxer.PositionX, &boxer.PositionY,
 		&boxer.Health, &boxer.Energy, &boxer.Strength, &boxer.Defense, &boxer.Agility,
 		&boxer.Experience, &boxer.Level, &boxer.FatigueScore, &boxer.ForcedRestUntil,
 		&boxer.Wins, &boxer.Losses, &boxer.Draws, &boxer.Knockouts, &boxer.KnockdownsSuffered,
-		&boxer.CreatedAt, &boxer.UpdatedAt,
+		&boxer.CreatedAt, &boxer.UpdatedAt, &boxer.Age, &ageAsOf,
 	)
 	if err != nil {
 		return nil, err
+	}
+	if ageAsOf.Valid {
+		t := ageAsOf.Time
+		boxer.AgeAsOf = &t
 	}
 
 	return boxer, nil
@@ -140,22 +150,27 @@ func (s *BoxerStore) GetByIDWithLockTx(ctx context.Context, tx *sql.Tx, id domai
 		       health, energy, strength, defense, agility,
 		       experience, level, fatigue_score, forced_rest_until,
 		       wins, losses, draws, knockouts, knockdowns_suffered,
-		       created_at, updated_at
+		       created_at, updated_at, age, age_as_of
 		FROM boxers WHERE id = $1
 		FOR UPDATE`
 
 	row := tx.QueryRowContext(ctx, query, int(id))
 
 	boxer := &model.Boxer{}
+	var ageAsOf sql.NullTime
 	err := row.Scan(
 		&boxer.ID, &boxer.UserID, &boxer.Name, &boxer.Nickname, &boxer.PositionX, &boxer.PositionY,
 		&boxer.Health, &boxer.Energy, &boxer.Strength, &boxer.Defense, &boxer.Agility,
 		&boxer.Experience, &boxer.Level, &boxer.FatigueScore, &boxer.ForcedRestUntil,
 		&boxer.Wins, &boxer.Losses, &boxer.Draws, &boxer.Knockouts, &boxer.KnockdownsSuffered,
-		&boxer.CreatedAt, &boxer.UpdatedAt,
+		&boxer.CreatedAt, &boxer.UpdatedAt, &boxer.Age, &ageAsOf,
 	)
 	if err != nil {
 		return nil, err
+	}
+	if ageAsOf.Valid {
+		t := ageAsOf.Time
+		boxer.AgeAsOf = &t
 	}
 
 	return boxer, nil
@@ -180,7 +195,7 @@ func (s *BoxerStore) GetByUserID(ctx context.Context, userID domain.UserID) ([]*
 		       health, energy, strength, defense, agility,
 		       experience, level, fatigue_score, forced_rest_until,
 		       wins, losses, draws, knockouts, knockdowns_suffered,
-		       created_at, updated_at
+		       created_at, updated_at, age, age_as_of
 		FROM boxers WHERE user_id = $1 ORDER BY created_at DESC`
 
 	rows, err := s.db.QueryContext(ctx, query, int(userID))
@@ -194,15 +209,20 @@ func (s *BoxerStore) GetByUserID(ctx context.Context, userID domain.UserID) ([]*
 	var boxers []*model.Boxer = make([]*model.Boxer, 0)
 	for rows.Next() {
 		boxer := &model.Boxer{}
+		var ageAsOf sql.NullTime
 		err := rows.Scan(
 			&boxer.ID, &boxer.UserID, &boxer.Name, &boxer.Nickname, &boxer.PositionX, &boxer.PositionY,
 			&boxer.Health, &boxer.Energy, &boxer.Strength, &boxer.Defense, &boxer.Agility,
 			&boxer.Experience, &boxer.Level, &boxer.FatigueScore, &boxer.ForcedRestUntil,
 			&boxer.Wins, &boxer.Losses, &boxer.Draws, &boxer.Knockouts, &boxer.KnockdownsSuffered,
-			&boxer.CreatedAt, &boxer.UpdatedAt,
+			&boxer.CreatedAt, &boxer.UpdatedAt, &boxer.Age, &ageAsOf,
 		)
 		if err != nil {
 			return nil, err
+		}
+		if ageAsOf.Valid {
+			t := ageAsOf.Time
+			boxer.AgeAsOf = &t
 		}
 		boxers = append(boxers, boxer)
 	}

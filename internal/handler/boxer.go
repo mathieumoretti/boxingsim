@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"strconv"
 	"time"
@@ -18,15 +19,17 @@ type BoxerHandler struct {
 	boxerStore          *store.BoxerStore
 	scheduledEventStore *store.ScheduledEventStore
 	personaStore        *store.PersonaStore // nil-safe: if nil, persona stays null
+	db                  *sql.DB             // nil-safe: if nil, currentAge falls back to stored age
 }
 
 func NewBoxerHandler(boxerStore *store.BoxerStore, scheduledEventStore *store.ScheduledEventStore,
-	personaStore *store.PersonaStore,
+	personaStore *store.PersonaStore, db *sql.DB,
 ) *BoxerHandler {
 	return &BoxerHandler{
 		boxerStore:          boxerStore,
 		scheduledEventStore: scheduledEventStore,
 		personaStore:        personaStore,
+		db:                  db,
 	}
 }
 
@@ -91,7 +94,31 @@ func (h *BoxerHandler) enrichBoxerResponse(ctx context.Context, boxer *model.Box
 		}
 	}
 
+	// Populate age and career stage for AI boxers (MAT-182). Only AI boxers
+	// (persona row) get these fields; player boxers keep them nil (JSON null).
+	if response.Persona != nil {
+		age := h.currentAge(ctx, boxer)
+		stage := string(domain.ClassifyStage(age, boxer.Level, boxer.Wins+boxer.Losses+boxer.Draws))
+		response.Age = &age
+		response.CareerStage = &stage
+	}
+
 	return response, nil
+}
+
+// currentAge returns the boxer's current age: the stored age advanced by the
+// whole years elapsed since age_as_of on the world clock (MAT-182). Falls back
+// to the stored age when the db handle is missing, age_as_of is unset, or the
+// world clock cannot be read.
+func (h *BoxerHandler) currentAge(ctx context.Context, boxer *model.Boxer) int {
+	if h.db == nil || boxer.AgeAsOf == nil {
+		return boxer.Age
+	}
+	gt, err := (&model.WorldClockModel{}).GetCurrentGameTime(ctx, h.db)
+	if err != nil || gt.IsZero() {
+		return boxer.Age
+	}
+	return domain.AgeAt(boxer.Age, *boxer.AgeAsOf, gt)
 }
 
 // enrichBoxersResponse enriches a slice of Boxer entities with rest status fields (MAT-89)

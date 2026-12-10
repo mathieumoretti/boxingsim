@@ -17,6 +17,8 @@ type Boxer struct {
 	Agility             float64    `json:"agility"`
 	Experience          float64    `json:"experience"`
 	Level               int        `json:"level"`
+	Age                 int        `json:"age"`
+	AgeAsOf             *time.Time `json:"age_as_of"`
 	FatigueScore        float64    `json:"fatigue_score"`
 	ForcedRestUntil     *time.Time `json:"forced_rest_until"`
 	ForcedRecoveryUntil *time.Time `json:"forced_recovery_until"`
@@ -74,6 +76,8 @@ type BoxerResponse struct {
 	Wins                  int        `json:"wins"`
 	Losses                int        `json:"losses"`
 	Draws                 int        `json:"draws"`
+	Age                   *int       `json:"age"`
+	CareerStage           *string    `json:"career_stage"`
 	Knockouts             int        `json:"knockouts"`
 	KnockdownsSuffered    int        `json:"knockdowns_suffered"`
 	Persona               *Persona   `json:"persona"` // nil for player boxers
