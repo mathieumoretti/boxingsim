@@ -82,7 +82,7 @@ func setupRouterWithTraining(t *testing.T, dbConn *sql.DB) (*http.Client, *Store
 	router.HandleFunc("/training-types", trainingTypeHandler.GetAllTrainingTypes).Methods("GET")
 
 	// Boxer handlers (protected) - use correct signature with 2 args only
-	boxerHandler := handler.NewBoxerHandler(stores.BoxerStore, stores.ScheduledEventStore, nil)
+	boxerHandler := handler.NewBoxerHandler(stores.BoxerStore, stores.ScheduledEventStore, nil, nil)
 
 	// Training handler (protected)
 	trainingHandler := handler.NewTrainingHandler(
