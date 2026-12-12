@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/mormm/boxing/internal/ai"
@@ -186,6 +187,24 @@ func (s *AIDecisionStore) ListByBoxer(ctx context.Context, boxerID domain.BoxerI
 		return nil, err
 	}
 	return out, nil
+}
+
+// AlreadyRecordedTx reports whether a development decision carrying the given
+// scheduled-event id has already been logged in the caller's transaction
+// (MAT-183 idempotency guard: crash-restart reprocessing of the same event
+// must not be applied twice).
+func (s *AIDecisionStore) AlreadyRecordedTx(ctx context.Context, tx *sql.Tx, eventID int) (bool, error) {
+	var n int
+	err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM ai_decisions
+		WHERE subsystem = 'development'
+		AND inputs->>'event_id' = $1`,
+		strconv.Itoa(eventID)).Scan(&n)
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 // CountByBoxer returns the number of logged decisions for the boxer.

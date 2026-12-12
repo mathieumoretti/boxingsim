@@ -288,6 +288,33 @@ func (s *BoxerStore) UpdateTx(ctx context.Context, tx *sql.Tx, boxer *model.Boxe
 	return err
 }
 
+// SetStatsTx applies a development evaluation's stat changes (MAT-183)
+// within the caller's transaction. Values must already be clamped to [0,100].
+func (s *BoxerStore) SetStatsTx(ctx context.Context, tx *sql.Tx, boxerID domain.BoxerID, strength, defense, agility float64) error {
+	if err := validateBoxerID(boxerID); err != nil {
+		return err
+	}
+
+	query := `
+		UPDATE boxers
+		SET strength = $2, defense = $3, agility = $4, updated_at = NOW()
+		WHERE id = $1`
+
+	result, err := tx.ExecContext(ctx, query, int(boxerID), strength, defense, agility)
+	if err != nil {
+		return err
+	}
+
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
 // Delete deletes a boxer by ID
 func (s *BoxerStore) Delete(ctx context.Context, id domain.BoxerID) error {
 	if err := validateBoxerID(id); err != nil {
