@@ -508,6 +508,53 @@ func (s *ScheduledEventStore) GetPendingByBoxerIDAndType(ctx context.Context, bo
 	return events, nil
 }
 
+// EnsureDevelopmentEvents is the idempotent top-up for the MAT-183
+// development chain: every AI boxer (one with a persona) gets a pending
+// development event if it has none pending/processing. First-fire times are
+// staggered by boxer id across the period so the wave stays inside the
+// worker's per-tick budget. Returns the number of events created.
+func (s *ScheduledEventStore) EnsureDevelopmentEvents(ctx context.Context, now time.Time, period time.Duration) (int64, error) {
+	if s.db == nil {
+		return 0, errors.New("database connection is nil")
+	}
+
+	periodHours := int(period.Hours())
+	if periodHours < 1 {
+		periodHours = 1
+	}
+
+	result, err := s.db.ExecContext(ctx, `
+		INSERT INTO scheduled_events (boxer_id, event_type, event_time, processed, status, created_at)
+		SELECT b.id, 'development', $1::timestamp + make_interval(hours => mod(b.id, $2)), FALSE, 'pending', CURRENT_TIMESTAMP
+		FROM personas p
+		JOIN boxers b ON b.id = p.boxer_id
+		WHERE NOT EXISTS (
+			SELECT 1 FROM scheduled_events e
+			WHERE e.boxer_id = b.id
+			AND e.event_type = 'development'
+			AND e.status IN ('pending', 'processing')
+		)`, now, periodHours)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+// ScheduleDevelopmentNextTx chains the development cycle: inserts the next
+// pending development event for a boxer inside the caller's transaction.
+func (s *ScheduledEventStore) ScheduleDevelopmentNextTx(ctx context.Context, tx *sql.Tx, boxerID int, at time.Time) error {
+	if !domain.BoxerID(boxerID).IsValid() {
+		return ErrInvalidBoxerID
+	}
+
+	query := `
+		INSERT INTO scheduled_events (boxer_id, event_type, event_time, processed, status, created_at)
+		VALUES ($1, 'development', $2, FALSE, 'pending', CURRENT_TIMESTAMP)`
+
+	_, err := tx.ExecContext(ctx, query, boxerID, at)
+	return err
+}
+
 // GetByFightID retrieves scheduled events for a specific fight (for cancellation cleanup).
 func (s *ScheduledEventStore) GetByFightID(ctx context.Context, fightID domain.FightID) ([]*model.ScheduledEvent, error) {
 	if s.db == nil {

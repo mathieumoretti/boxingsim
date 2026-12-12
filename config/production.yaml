@@ -31,3 +31,7 @@ worker:
 
 fight:
   min_schedule_hours: 24      # Fights must be scheduled at least 24 hours from current game time
+
+development:                  # AI boxer development (MAT-183)
+  period_days: 7              # Evaluate each AI boxer's growth/decline weekly (game time)
+  max_delta: 3.0              # Max stat swing per stat per evaluation

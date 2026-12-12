@@ -40,3 +40,10 @@ func (s *DecisionService) Record(ctx context.Context, rec ai.DecisionRecord, eff
 func (s *DecisionService) RecordDecision(ctx context.Context, rec ai.DecisionRecord) error {
 	return s.Record(ctx, rec, func(ctx context.Context, tx *sql.Tx) error { return nil })
 }
+
+// AlreadyRecordedTx reports whether a development decision carrying the given
+// scheduled-event id was already logged, inside the caller's transaction
+// (MAT-183 idempotency guard).
+func (s *DecisionService) AlreadyRecordedTx(ctx context.Context, tx *sql.Tx, eventID int) (bool, error) {
+	return s.store.AlreadyRecordedTx(ctx, tx, eventID)
+}

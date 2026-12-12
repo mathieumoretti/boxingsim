@@ -17,6 +17,7 @@ const (
 	EventTypeRest          EventType = "rest"
 	EventTypeCompetition   EventType = "competition"
 	EventTypeFightSimulate EventType = "fight_simulate"
+	EventTypeDevelopment   EventType = "development" // MAT-183: periodic AI boxer growth/decline
 	EventTypeOther         EventType = "other"
 )
 

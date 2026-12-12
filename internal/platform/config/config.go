@@ -9,14 +9,21 @@ import (
 
 // Config represents the complete application configuration.
 type Config struct {
-	Database DatabaseConfig `mapstructure:"database"`
-	Redis    RedisConfig    `mapstructure:"redis"`
-	JWT      JWTConfig      `mapstructure:"jwt"`
-	Server   ServerConfig   `mapstructure:"server"`
-	Logging  LoggingConfig  `mapstructure:"logging"`
-	Worker   WorkerConfig   `mapstructure:"worker"`
-	Fight    FightConfig    `mapstructure:"fight"`
-	Events   EventsConfig   `mapstructure:"events"`
+	Database    DatabaseConfig    `mapstructure:"database"`
+	Redis       RedisConfig       `mapstructure:"redis"`
+	JWT         JWTConfig         `mapstructure:"jwt"`
+	Server      ServerConfig      `mapstructure:"server"`
+	Logging     LoggingConfig     `mapstructure:"logging"`
+	Worker      WorkerConfig      `mapstructure:"worker"`
+	Fight       FightConfig       `mapstructure:"fight"`
+	Events      EventsConfig      `mapstructure:"events"`
+	Development DevelopmentConfig `mapstructure:"development"`
+}
+
+// DevelopmentConfig holds the AI boxer development engine settings (MAT-183).
+type DevelopmentConfig struct {
+	PeriodDays int     `mapstructure:"period_days"` // Evaluation period in game days (default: 7)
+	MaxDelta   float64 `mapstructure:"max_delta"`   // Bound per stat per evaluation (default: 3)
 }
 
 // DatabaseConfig holds PostgreSQL connection settings.
@@ -189,6 +196,14 @@ func applyDefaults(cfg *Config) {
 	}
 	if cfg.Events.Cleanup.RunIntervalMinutes == 0 {
 		cfg.Events.Cleanup.RunIntervalMinutes = 60 // Run cleanup every hour
+	}
+
+	// AI development defaults (MAT-183)
+	if cfg.Development.PeriodDays == 0 {
+		cfg.Development.PeriodDays = 7 // Weekly evaluation in game time
+	}
+	if cfg.Development.MaxDelta == 0 {
+		cfg.Development.MaxDelta = 3.0 // Max stat swing per evaluation
 	}
 }
 

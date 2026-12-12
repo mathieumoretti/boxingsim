@@ -32,6 +32,14 @@ type EventProcessor struct {
 	fatigueService  *FatigueService
 	recoveryService *RecoveryService // MAT-154: For health restoration during recovery events
 	logger          logger.Logger
+
+	developmentSvc *DevelopmentService // MAT-183: periodic AI boxer growth/decline
+}
+
+// SetDevelopmentService injects the MAT-183 development service (optional:
+// development events are only reachable when a worker has wired it in).
+func (p *EventProcessor) SetDevelopmentService(s *DevelopmentService) {
+	p.developmentSvc = s
 }
 
 // NewEventProcessor creates a new EventProcessor instance.
@@ -81,6 +89,12 @@ func (p *EventProcessor) ProcessScheduledEvent(ctx context.Context, event *model
 		processErr = p.processFightSimulate(ctx, event)
 	case model.EventTypeCompetition:
 		processErr = p.processCompetition(ctx, event)
+	case model.EventTypeDevelopment:
+		if p.developmentSvc == nil {
+			processErr = fmt.Errorf("%w: development service not initialized", ErrUnknownEventType)
+		} else {
+			processErr = p.developmentSvc.ProcessEvent(ctx, event)
+		}
 	default:
 		processErr = fmt.Errorf("%w: %q", ErrUnknownEventType, event.EventType)
 	}

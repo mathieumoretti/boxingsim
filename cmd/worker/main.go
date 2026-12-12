@@ -175,8 +175,14 @@ func main() {
 		return nil
 	})
 
+	// MAT-183: Initialize development service for periodic AI boxer growth/decline
+	developmentService := service.NewDevelopmentService(
+		db.DB, boxerStore, trainingSessionStore, store.NewPersonaStore(db.DB), eventStore,
+		time.Duration(cfg.Development.PeriodDays)*24*time.Hour, cfg.Development.MaxDelta, *lg)
+
 	// Initialize event processor (for scheduled events)
 	eventProcessor := service.NewEventProcessor(eventStore, boxerStore, fightSvc, fatigueService, recoveryService, *lg) // MAT-154: Inject recovery service for health restoration
+	eventProcessor.SetDevelopmentService(developmentService)                                                            // MAT-183
 
 	// MAT-143: Initialize cleanup service for old failed events
 	cleanupService := service.NewEventCleanupService(eventStore, fightStore, cfg.Events.Cleanup, lg)
@@ -188,7 +194,7 @@ func main() {
 
 	// Start the worker loop with configurable poll interval
 	pollInterval := time.Duration(cfg.Worker.PollIntervalMS) * time.Millisecond
-	startWorkerLoop(ctx, db, worldClock, eventStore, eventProcessor, trainingService, lg, pollInterval)
+	startWorkerLoop(ctx, db, worldClock, eventStore, eventProcessor, trainingService, developmentService, lg, pollInterval)
 
 	lg.Info("World worker shutdown complete")
 }
@@ -208,6 +214,7 @@ func startWorkerLoop(
 	eventStore *store.ScheduledEventStore,
 	eventProcessor *service.EventProcessor,
 	trainingService *service.TrainingService,
+	developmentService *service.DevelopmentService,
 	lg *logger.Logger,
 	pollInterval time.Duration,
 ) {
@@ -237,6 +244,16 @@ func startWorkerLoop(
 				// Sleep and retry on next iteration
 				time.Sleep(pollInterval)
 				continue
+			}
+
+			// MAT-183: top up the AI development chain (idempotent; self-heals
+			// broken chains and adopts new AI boxers)
+			if developmentService != nil {
+				if created, serr := developmentService.EnsureEvents(ctx, gameTime); serr != nil {
+					lg.Warn("Failed to ensure development events", "error", serr.Error())
+				} else if created > 0 {
+					lg.Info("Scheduled development events", "created", created, "game_time", gameTime.Format("2006-01-02 15:04:05"))
+				}
 			}
 
 			// Query pending scheduled events due at or before current game time
