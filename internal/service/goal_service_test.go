@@ -121,12 +121,12 @@ func newGoalService(t *testing.T, testDB *sql.DB, minActive, maxActive int) *Goa
 	)
 }
 
-func insertGoal(t *testing.T, testDB *sql.DB, boxerID domain.BoxerID, typ string, params map[string]any) int {
+func insertGoal(t *testing.T, testDB *sql.DB, boxerID domain.BoxerID, typ string, params map[string]any, now time.Time) int {
 	t.Helper()
 	gs := store.NewGoalStore(testDB)
 	id, err := gs.Insert(context.Background(), int(boxerID), model.Goal{
 		Type: typ, Params: params, Priority: 1.0,
-	})
+	}, now)
 	if err != nil {
 		t.Fatalf("insert goal %s: %v", typ, err)
 	}
@@ -175,7 +175,7 @@ func TestGoalService_OnFightCompleted_AppliesAchievementOnce(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 
-	goalID := insertGoal(t, testDB, aiID, "record_target", map[string]any{"wins": 5})
+	goalID := insertGoal(t, testDB, aiID, "record_target", map[string]any{"wins": 5}, now)
 	// Post-fight record: the boxer now holds 5 wins (target reached).
 	setWins(t, testDB, aiID, 5)
 	fightID := createCompletedWin(t, testDB, aiID, oppID)
@@ -239,9 +239,9 @@ func TestGoalService_ReSelectionRestoresMinActive(t *testing.T) {
 
 	// Three active goals, all resolvable by the same win.
 	ids := []int{
-		insertGoal(t, testDB, aiID, "record_target", map[string]any{"wins": 5}),
-		insertGoal(t, testDB, aiID, "win_streak_target", map[string]any{"streak": 1}),
-		insertGoal(t, testDB, aiID, "rival_challenge", map[string]any{"boxer_id": int(oppID)}),
+		insertGoal(t, testDB, aiID, "record_target", map[string]any{"wins": 5}, now),
+		insertGoal(t, testDB, aiID, "win_streak_target", map[string]any{"streak": 1}, now),
+		insertGoal(t, testDB, aiID, "rival_challenge", map[string]any{"boxer_id": int(oppID)}, now),
 	}
 	setWins(t, testDB, aiID, 5)
 	fightID := createCompletedWin(t, testDB, aiID, oppID)
@@ -283,6 +283,45 @@ func TestGoalService_ReSelectionRestoresMinActive(t *testing.T) {
 	}
 }
 
+// A goal inserted through the production path must not be abandoned as
+// "expired" by the first post-fight evaluation at live world-clock game time
+// (which runs ahead of the wall clock). Regression for final-review C1:
+// wall-clock created_at vs game-time evaluation expired every goal on its
+// first evaluation, making "achieved" unreachable.
+func TestGoalService_FreshGoalSurvivesEvaluationAtGameTime(t *testing.T) {
+	testDB, aiID, oppID := setupGoalsTest(t)
+	makeGoalsAIBoxer(t, testDB, int(aiID))
+	svc := newGoalService(t, testDB, 1, 3)
+	ctx := context.Background()
+
+	gameNow, err := (&model.WorldClockModel{}).GetCurrentGameTime(ctx, testDB)
+	if err != nil || gameNow.IsZero() {
+		t.Fatalf("read world clock: %v", err)
+	}
+
+	// The opponent holds a better record, so the rank_target is out of reach
+	// and can only be resolved by max-age expiry.
+	setWins(t, testDB, oppID, 10)
+	goalID := insertGoal(t, testDB, aiID, "rank_target", map[string]any{"criterion": "overall", "rank": 1}, gameNow)
+
+	fightID := createCompletedWin(t, testDB, aiID, oppID)
+	if err := svc.OnFightCompleted(ctx, aiID, fightID, gameNow); err != nil {
+		t.Fatalf("OnFightCompleted: %v", err)
+	}
+
+	g, err := store.NewGoalStore(testDB).GetByID(ctx, goalID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if g.Status != model.GoalActive {
+		note := ""
+		if g.ResolutionNote != nil {
+			note = *g.ResolutionNote
+		}
+		t.Fatalf("fresh goal resolved as %q (note %q) at world-clock game time, want active", g.Status, note)
+	}
+}
+
 func TestGoalService_UnrankedBoxerNoPanic(t *testing.T) {
 	testDB, aiID, oppID := setupGoalsTest(t)
 	makeGoalsAIBoxer(t, testDB, int(aiID))
@@ -292,9 +331,9 @@ func TestGoalService_UnrankedBoxerNoPanic(t *testing.T) {
 
 	// The opponent holds a far better record, so the AI boxer is not rank 1
 	// and the rank_target stays out of reach (rank resolves to 0 or a
-	// position above the target — either way Evaluate must not panic).
+	// position above the target â€” either way Evaluate must not panic).
 	setWins(t, testDB, oppID, 10)
-	goalID := insertGoal(t, testDB, aiID, "rank_target", map[string]any{"criterion": "overall", "rank": 1})
+	goalID := insertGoal(t, testDB, aiID, "rank_target", map[string]any{"criterion": "overall", "rank": 1}, now)
 	fightID := createCompletedWin(t, testDB, aiID, oppID)
 
 	if err := svc.OnFightCompleted(ctx, aiID, fightID, now); err != nil {
@@ -319,8 +358,8 @@ func TestGoalService_SupersessionOnReSelection(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 
-	achievedID := insertGoal(t, testDB, aiID, "record_target", map[string]any{"wins": 5})
-	stillActiveID := insertGoal(t, testDB, aiID, "rank_target", map[string]any{"criterion": "overall", "rank": 1})
+	achievedID := insertGoal(t, testDB, aiID, "record_target", map[string]any{"wins": 5}, now)
+	stillActiveID := insertGoal(t, testDB, aiID, "rank_target", map[string]any{"criterion": "overall", "rank": 1}, now)
 
 	setWins(t, testDB, aiID, 5)
 	setWins(t, testDB, oppID, 10) // boxer ranks below 1, so the rank_target stays active

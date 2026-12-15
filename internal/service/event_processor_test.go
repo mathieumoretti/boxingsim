@@ -256,7 +256,7 @@ func TestProcessFightSimulate_UpdatesGoalsExactlyOnceUnderReprocessing(t *testin
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 
 	// AI boxer A holds a resolvable goal, and a post-fight record that satisfies it.
-	goalID := insertGoal(t, testDB, aiID, "record_target", map[string]any{"wins": 5})
+	goalID := insertGoal(t, testDB, aiID, "record_target", map[string]any{"wins": 5}, now)
 	setWins(t, testDB, aiID, 5)
 	fightID := createCompletedWin(t, testDB, aiID, oppID)
 
@@ -304,7 +304,7 @@ func TestProcessFightSimulate_NilGoalServiceIsNoop(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 
-	goalID := insertGoal(t, testDB, aiID, "record_target", map[string]any{"wins": 5})
+	goalID := insertGoal(t, testDB, aiID, "record_target", map[string]any{"wins": 5}, now)
 	setWins(t, testDB, aiID, 5)
 	fightID := createCompletedWin(t, testDB, aiID, oppID)
 

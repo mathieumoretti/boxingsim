@@ -159,7 +159,7 @@ func (s *GoalService) insertSelection(ctx context.Context, tx *sql.Tx, boxerID i
 			}
 			resolved[a.ID] = true
 		}
-		if _, err := s.goalStore.InsertTx(ctx, tx, boxerID, selGoal); err != nil {
+		if _, err := s.goalStore.InsertTx(ctx, tx, boxerID, selGoal, now); err != nil {
 			return err
 		}
 	}

@@ -22,14 +22,14 @@ func TestGoalStore_InsertAndGetActive(t *testing.T) {
 		Params:   map[string]any{"criterion": "overall", "rank": 10},
 		Priority: 0.9,
 	}
-	id1, err := store.Insert(ctx, int(boxers[0]), rank)
+	id1, err := store.Insert(ctx, int(boxers[0]), rank, time.Now())
 	if err != nil {
 		t.Fatalf("Insert boxer0: %v", err)
 	}
 	if id1 <= 0 {
 		t.Fatalf("Insert returned id %d, want > 0", id1)
 	}
-	if _, err := store.Insert(ctx, int(boxers[1]), model.Goal{Type: "record_target", Params: map[string]any{"wins": 20}, Priority: 0.7}); err != nil {
+	if _, err := store.Insert(ctx, int(boxers[1]), model.Goal{Type: "record_target", Params: map[string]any{"wins": 20}, Priority: 0.7}, time.Now()); err != nil {
 		t.Fatalf("Insert boxer1: %v", err)
 	}
 
@@ -60,7 +60,7 @@ func TestGoalStore_ResolveTx(t *testing.T) {
 	boxers := setupTestBoxers(t, ctx, testDB, NewBoxerStore(testDB))
 	store := NewGoalStore(testDB)
 
-	id, err := store.Insert(ctx, int(boxers[0]), model.Goal{Type: "rank_target", Params: map[string]any{"rank": 10}})
+	id, err := store.Insert(ctx, int(boxers[0]), model.Goal{Type: "rank_target", Params: map[string]any{"rank": 10}}, time.Now())
 	if err != nil {
 		t.Fatalf("Insert: %v", err)
 	}
@@ -100,6 +100,36 @@ func TestGoalStore_ResolveTx(t *testing.T) {
 	_ = tx2.Rollback()
 }
 
+// A goal written through the production path must be visible to the API's
+// freshness filter at world-clock game time (the world clock runs ahead of
+// the wall clock) — no re-stamping. Regression for the final-review C1:
+// wall-clock created_at made every production-inserted goal invisible to
+// GetActiveFresh in production.
+func TestGoalStore_Insert_VisibleAtWorldClockGameTime(t *testing.T) {
+	testDB := setupTestDB(t)
+	if testDB == nil {
+		t.Skip("no test database")
+	}
+	ctx := context.Background()
+	boxers := setupTestBoxers(t, ctx, testDB, NewBoxerStore(testDB))
+	store := NewGoalStore(testDB)
+
+	gt, err := (&model.WorldClockModel{}).GetCurrentGameTime(ctx, testDB)
+	if err != nil || gt.IsZero() {
+		t.Fatalf("read world clock: %v", err)
+	}
+	if _, err := store.Insert(ctx, int(boxers[0]), model.Goal{Type: "record_target", Params: map[string]any{"wins": 5}, Priority: 0.8}, gt); err != nil {
+		t.Fatalf("Insert: %v", err)
+	}
+	fresh, err := store.GetActiveFresh(ctx, int(boxers[0]), gt, 30*24*time.Hour)
+	if err != nil {
+		t.Fatalf("GetActiveFresh: %v", err)
+	}
+	if len(fresh) != 1 {
+		t.Fatalf("GetActiveFresh at world-clock game time = %d goals, want 1 (production-path insert must be visible without re-stamping)", len(fresh))
+	}
+}
+
 func TestGoalStore_GetActiveFreshFiltersExpired(t *testing.T) {
 	testDB := setupTestDB(t)
 	if testDB == nil {
@@ -109,7 +139,7 @@ func TestGoalStore_GetActiveFreshFiltersExpired(t *testing.T) {
 	boxers := setupTestBoxers(t, ctx, testDB, NewBoxerStore(testDB))
 	store := NewGoalStore(testDB)
 
-	id, err := store.Insert(ctx, int(boxers[0]), model.Goal{Type: "win_streak_target", Params: map[string]any{"streak": 3}})
+	id, err := store.Insert(ctx, int(boxers[0]), model.Goal{Type: "win_streak_target", Params: map[string]any{"streak": 3}}, time.Now())
 	if err != nil {
 		t.Fatalf("Insert: %v", err)
 	}

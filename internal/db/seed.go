@@ -398,7 +398,7 @@ func seedAIPopulationWithCount(db *sql.DB, authService *auth.AuthService, count 
 		}
 		persona := seeding.GeneratePersona(worldSeed, boxerID)
 		initialGoals := seeding.GenerateInitialGoals(worldSeed, boxerID, persona, createdBoxers[i], pool)
-		if err := insertGoalsRows(db, ctx, boxerID, initialGoals); err != nil {
+		if err := insertGoalsRows(db, ctx, boxerID, initialGoals, asOf); err != nil {
 			log.Printf("Warning: failed to seed goals for AI boxer %d: %v", boxerID, err)
 		}
 	}
@@ -445,7 +445,10 @@ func setBoxerAge(db *sql.DB, ctx context.Context, boxerID int, age int, asOf tim
 // Raw SQL here because internal/db cannot import internal/store (that would
 // be a store->db->store import cycle) — see upsertPersonaRow. Mirrors
 // store.GoalStore.Insert; keep in sync if the goals schema changes.
-func insertGoalsRows(db *sql.DB, ctx context.Context, boxerID int, gs []model.Goal) error {
+// asOf is the current GAME time (world clock): goal timestamps are game time
+// because the max-age and API freshness windows are measured in game time —
+// see the GoalStore doc.
+func insertGoalsRows(db *sql.DB, ctx context.Context, boxerID int, gs []model.Goal, asOf time.Time) error {
 	for _, g := range gs {
 		params, err := json.Marshal(g.Params)
 		if err != nil {
@@ -453,8 +456,8 @@ func insertGoalsRows(db *sql.DB, ctx context.Context, boxerID int, gs []model.Go
 		}
 		if _, err := db.ExecContext(ctx, `
 			INSERT INTO goals (boxer_id, type, params, priority, status, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, 'active', now(), now())`,
-			boxerID, g.Type, params, g.Priority); err != nil {
+			VALUES ($1, $2, $3, $4, 'active', $5, $5)`,
+			boxerID, g.Type, params, g.Priority, asOf); err != nil {
 			return err
 		}
 	}

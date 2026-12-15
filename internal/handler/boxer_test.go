@@ -319,20 +319,14 @@ func TestBoxerHandler_GoalsEnrichment(t *testing.T) {
 
 	gs := store.NewGoalStore(testDB)
 
-	id, err := gs.Insert(ctx, aiBoxer.ID, model.Goal{Type: "rank_target", Params: map[string]any{"criterion": "overall", "rank": 5}, Priority: 0.7, Status: model.GoalActive})
-	if err != nil {
+	// Game-time stamping is now part of the production insert path — no
+	// re-stamping here (the old UPDATE blocks masked the C1 wall-clock bug).
+	if _, err := gs.Insert(ctx, aiBoxer.ID, model.Goal{Type: "rank_target", Params: map[string]any{"criterion": "overall", "rank": 5}, Priority: 0.7, Status: model.GoalActive}, gameNow); err != nil {
 		t.Fatalf("Insert goal: %v", err)
-	}
-	if _, err := testDB.ExecContext(ctx, `UPDATE goals SET created_at = $1, updated_at = $1 WHERE id = $2`, gameNow, id); err != nil {
-		t.Fatalf("stamp created_at: %v", err)
 	}
 
-	oldID, err := gs.Insert(ctx, agingBoxer.ID, model.Goal{Type: "skill_target", Params: map[string]any{"stat": "defense", "value": 80}, Priority: 0.6, Status: model.GoalActive})
-	if err != nil {
+	if _, err := gs.Insert(ctx, agingBoxer.ID, model.Goal{Type: "skill_target", Params: map[string]any{"stat": "defense", "value": 80}, Priority: 0.6, Status: model.GoalActive}, gameNow.Add(-40*24*time.Hour)); err != nil {
 		t.Fatalf("Insert goal: %v", err)
-	}
-	if _, err := testDB.ExecContext(ctx, `UPDATE goals SET created_at = $1, updated_at = $1 WHERE id = $2`, gameNow.Add(-40*24*time.Hour), oldID); err != nil {
-		t.Fatalf("stamp created_at: %v", err)
 	}
 
 	h := NewBoxerHandler(store.NewBoxerStore(testDB), nil, ps, gs, testDB, 30*24*time.Hour)
@@ -401,12 +395,10 @@ func TestBoxerHandler_GoalsJSON(t *testing.T) {
 		gameNow = gt
 	}
 	gs := store.NewGoalStore(testDB)
-	id, err := gs.Insert(ctx, aiBoxer.ID, model.Goal{Type: "record_target", Params: map[string]any{"wins": 10}, Priority: 0.8, Status: model.GoalActive})
-	if err != nil {
+	// Stamped with world-clock game time directly in the insert (no
+	// re-stamping) — the old UPDATE block masked the C1 wall-clock bug.
+	if _, err := gs.Insert(ctx, aiBoxer.ID, model.Goal{Type: "record_target", Params: map[string]any{"wins": 10}, Priority: 0.8, Status: model.GoalActive}, gameNow); err != nil {
 		t.Fatalf("Insert goal: %v", err)
-	}
-	if _, err := testDB.ExecContext(ctx, `UPDATE goals SET created_at = $1, updated_at = $1 WHERE id = $2`, gameNow, id); err != nil {
-		t.Fatalf("stamp created_at: %v", err)
 	}
 
 	h := NewBoxerHandler(store.NewBoxerStore(testDB), nil, ps, gs, testDB, 30*24*time.Hour)
