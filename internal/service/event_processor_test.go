@@ -2,10 +2,14 @@ package service
 
 import (
 	"context"
+	"strconv"
 	"testing"
+	"time"
 
+	"github.com/mormm/boxing/internal/fight"
 	"github.com/mormm/boxing/internal/model"
 	"github.com/mormm/boxing/internal/platform/logger"
+	"github.com/mormm/boxing/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 )
@@ -222,4 +226,105 @@ func TestEventProcessor_ProcessScheduledEvent_UnknownEventType(t *testing.T) {
 
 	t.Logf("Unknown event type '%s' would produce ErrUnknownEventType", unknownType)
 	_ = lg // Logger available for test output
+}
+
+// ============================================================================
+// Test Suite: Post-fight goal hook (MAT-184)
+//
+// These call processFightSimulate directly (white-box, same package) so that
+// a reprocessed pass actually reaches the goal hook — ProcessScheduledEvent
+// would short-circuit the second call at MarkAsProcessing. A real low-level
+// fight service is sufficient: SimulateFight early-returns for an
+// already-completed fight, which is exactly the reprocessing case.
+// ============================================================================
+
+// goalsEvent builds a fight_simulate event for the given fight id.
+func goalsEvent(t *testing.T, boxerID int, fightID int, when time.Time) *model.ScheduledEvent {
+	t.Helper()
+	return &model.ScheduledEvent{
+		BoxerID:   boxerID,
+		EventType: model.EventTypeFightSimulate,
+		EventTime: when,
+		EventData: model.EventData(`{"fight_id": ` + strconv.Itoa(fightID) + `}`),
+	}
+}
+
+func TestProcessFightSimulate_UpdatesGoalsExactlyOnceUnderReprocessing(t *testing.T) {
+	testDB, aiID, oppID := setupGoalsTest(t)
+	makeGoalsAIBoxer(t, testDB, int(aiID))
+	ctx := context.Background()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+	// AI boxer A holds a resolvable goal, and a post-fight record that satisfies it.
+	goalID := insertGoal(t, testDB, aiID, "record_target", map[string]any{"wins": 5})
+	setWins(t, testDB, aiID, 5)
+	fightID := createCompletedWin(t, testDB, aiID, oppID)
+
+	fightSvc := fight.NewFightService(store.NewFightStore(testDB), store.NewBoxerStore(testDB), nil, nil, nil)
+	processor := NewEventProcessor(nil, nil, fightSvc, nil, nil, *logger.New("proc_goals_test"))
+	processor.SetGoalService(newGoalService(t, testDB, 1, 3))
+	event := goalsEvent(t, int(aiID), fightID, now)
+
+	// First pass: the goal is resolved and the decision logged.
+	if err := processor.processFightSimulate(ctx, event); err != nil {
+		t.Fatalf("first pass: %v", err)
+	}
+	// Reprocessing that reaches the hook: no second transition, no second log row.
+	if err := processor.processFightSimulate(ctx, event); err != nil {
+		t.Fatalf("reprocessed pass: %v", err)
+	}
+
+	g, err := store.NewGoalStore(testDB).GetByID(ctx, goalID)
+	if err != nil {
+		t.Fatalf("get goal: %v", err)
+	}
+	if g.Status != model.GoalAchieved {
+		t.Fatalf("goal status = %s, want achieved", g.Status)
+	}
+	if n := countGoalsDecisions(t, testDB, int(aiID)); n != 1 {
+		t.Fatalf("goals decision rows = %d, want exactly 1", n)
+	}
+
+	// The decision is anchored to the event's game time, not wall-clock.
+	var decidedAt time.Time
+	err = testDB.QueryRowContext(ctx,
+		`SELECT decided_at_game_time FROM ai_decisions WHERE boxer_id = $1 AND subsystem = 'goals'`,
+		int(aiID)).Scan(&decidedAt)
+	if err != nil {
+		t.Fatalf("read decided_at: %v", err)
+	}
+	if !decidedAt.Equal(now) {
+		t.Fatalf("decided_at = %v, want the event game time %v", decidedAt, now)
+	}
+}
+
+func TestProcessFightSimulate_NilGoalServiceIsNoop(t *testing.T) {
+	testDB, aiID, oppID := setupGoalsTest(t)
+	makeGoalsAIBoxer(t, testDB, int(aiID))
+	ctx := context.Background()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+	goalID := insertGoal(t, testDB, aiID, "record_target", map[string]any{"wins": 5})
+	setWins(t, testDB, aiID, 5)
+	fightID := createCompletedWin(t, testDB, aiID, oppID)
+
+	fightSvc := fight.NewFightService(store.NewFightStore(testDB), store.NewBoxerStore(testDB), nil, nil, nil)
+	processor := NewEventProcessor(nil, nil, fightSvc, nil, nil, *logger.New("proc_goals_nil_test"))
+	event := goalsEvent(t, int(aiID), fightID, now)
+
+	// No goal service injected: event processing succeeds and goals are untouched.
+	if err := processor.processFightSimulate(ctx, event); err != nil {
+		t.Fatalf("event processing without goal service: %v", err)
+	}
+
+	g, err := store.NewGoalStore(testDB).GetByID(ctx, goalID)
+	if err != nil {
+		t.Fatalf("get goal: %v", err)
+	}
+	if g.Status != model.GoalActive {
+		t.Fatalf("goal status = %s, want active (untouched)", g.Status)
+	}
+	if n := countGoalsDecisions(t, testDB, int(aiID)); n != 0 {
+		t.Fatalf("goals decision rows = %d, want 0", n)
+	}
 }

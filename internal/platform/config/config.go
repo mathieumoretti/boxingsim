@@ -18,12 +18,20 @@ type Config struct {
 	Fight       FightConfig       `mapstructure:"fight"`
 	Events      EventsConfig      `mapstructure:"events"`
 	Development DevelopmentConfig `mapstructure:"development"`
+	Goals       GoalsConfig       `mapstructure:"goals"`
 }
 
 // DevelopmentConfig holds the AI boxer development engine settings (MAT-183).
 type DevelopmentConfig struct {
 	PeriodDays int     `mapstructure:"period_days"` // Evaluation period in game days (default: 7)
 	MaxDelta   float64 `mapstructure:"max_delta"`   // Bound per stat per evaluation (default: 3)
+}
+
+// GoalsConfig holds the AI career-goal engine settings (MAT-184).
+type GoalsConfig struct {
+	MaxAgeDays int `mapstructure:"max_age_days"` // Max age of an active goal in game days (default: 30)
+	MaxActive  int `mapstructure:"max_active"`   // Max simultaneous active goals per boxer (default: 3)
+	MinActive  int `mapstructure:"min_active"`   // Min active goals; re-select below this (default: 1)
 }
 
 // DatabaseConfig holds PostgreSQL connection settings.
@@ -204,6 +212,17 @@ func applyDefaults(cfg *Config) {
 	}
 	if cfg.Development.MaxDelta == 0 {
 		cfg.Development.MaxDelta = 3.0 // Max stat swing per evaluation
+	}
+
+	// AI career-goal defaults (MAT-184)
+	if cfg.Goals.MaxAgeDays == 0 {
+		cfg.Goals.MaxAgeDays = 30 // Goals expire after 30 game days
+	}
+	if cfg.Goals.MaxActive == 0 {
+		cfg.Goals.MaxActive = 3 // Up to 3 simultaneous active goals
+	}
+	if cfg.Goals.MinActive == 0 {
+		cfg.Goals.MinActive = 1 // Re-select when below 1 active goal
 	}
 }
 
