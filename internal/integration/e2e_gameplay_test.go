@@ -543,7 +543,7 @@ func setupGameplayEnv(t *testing.T) *gameplayEnv {
 	router.HandleFunc("/auth/register", authHandler.RegisterUser).Methods("POST")
 	router.HandleFunc("/auth/login", authHandler.LoginUser).Methods("POST")
 
-	boxerHandler := handler.NewBoxerHandler(boxerStore, eventStore, nil, nil)
+	boxerHandler := handler.NewBoxerHandler(boxerStore, eventStore, nil, nil, nil, 0)
 	trainingHandler := handler.NewTrainingHandler(boxerStore, typeStore, sessionStore, eventStore,
 		fatigueSvc, progressionSvc, trainingSvc)
 	fightHandler := handler.NewFightHandler(highFight, worldClockModel, cfg, testDB)

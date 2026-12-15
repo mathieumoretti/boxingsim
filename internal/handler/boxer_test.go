@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 
 func TestBoxerHandler_CreateBoxer(t *testing.T) {
 	// Test with a valid boxer creation request
-	handler := NewBoxerHandler(nil, nil, nil, nil) // Using nil stores for this test - we're just testing request parsing
+	handler := NewBoxerHandler(nil, nil, nil, nil, nil, 0) // Using nil stores for this test - we're just testing request parsing
 
 	boxerCreate := map[string]interface{}{
 		"name":       "Test Boxer",
@@ -49,7 +50,7 @@ func TestBoxerHandler_CreateBoxer(t *testing.T) {
 
 func TestBoxerHandler_GetBoxer(t *testing.T) {
 	// Test with valid ID
-	handler := NewBoxerHandler(nil, nil, nil, nil) // Using nil stores for this test - we're just testing request parsing
+	handler := NewBoxerHandler(nil, nil, nil, nil, nil, 0) // Using nil stores for this test - we're just testing request parsing
 
 	req := httptest.NewRequest("GET", "/boxers/1", nil)
 	w := httptest.NewRecorder()
@@ -62,7 +63,7 @@ func TestBoxerHandler_GetBoxer(t *testing.T) {
 
 func TestBoxerHandler_UpdateBoxer(t *testing.T) {
 	// Test with a valid boxer update request
-	handler := NewBoxerHandler(nil, nil, nil, nil) // Using nil stores for this test - we're just testing request parsing
+	handler := NewBoxerHandler(nil, nil, nil, nil, nil, 0) // Using nil stores for this test - we're just testing request parsing
 
 	boxerUpdate := map[string]interface{}{
 		"name":     "Updated Boxer",
@@ -85,7 +86,7 @@ func TestBoxerHandler_UpdateBoxer(t *testing.T) {
 
 func TestBoxerHandler_GetBoxersByUserID(t *testing.T) {
 	// Test with valid user ID
-	handler := NewBoxerHandler(nil, nil, nil, nil) // Using nil stores for this test
+	handler := NewBoxerHandler(nil, nil, nil, nil, nil, 0) // Using nil stores for this test
 
 	req := httptest.NewRequest("GET", "/users/1/boxers", nil)
 
@@ -151,7 +152,7 @@ func TestBoxerHandler_PersonaEnrichment(t *testing.T) {
 		t.Fatalf("Upsert: %v", err)
 	}
 
-	h := NewBoxerHandler(store.NewBoxerStore(testDB), nil, ps, testDB)
+	h := NewBoxerHandler(store.NewBoxerStore(testDB), nil, ps, nil, testDB, 0)
 
 	gotPlayer, err := h.enrichBoxerResponse(ctx, playerBoxer)
 	if err != nil {
@@ -216,7 +217,7 @@ func TestEnrichBoxerResponse_AgeAndStage(t *testing.T) {
 		}
 
 		// nil db forces the stored-age fallback path.
-		h := NewBoxerHandler(bs, nil, ps, nil)
+		h := NewBoxerHandler(bs, nil, ps, nil, nil, 0)
 		resp, err := h.enrichBoxerResponse(ctx, fresh)
 		if err != nil {
 			t.Fatalf("enrich: %v", err)
@@ -234,7 +235,7 @@ func TestEnrichBoxerResponse_AgeAndStage(t *testing.T) {
 	})
 
 	t.Run("player boxer has nil age and stage", func(t *testing.T) {
-		h := NewBoxerHandler(bs, nil, ps, testDB)
+		h := NewBoxerHandler(bs, nil, ps, nil, testDB, 0)
 		resp, err := h.enrichBoxerResponse(ctx, playerBoxer)
 		if err != nil {
 			t.Fatalf("enrich: %v", err)
@@ -259,7 +260,7 @@ func TestEnrichBoxerResponse_AgeAndStage(t *testing.T) {
 			t.Fatal("precondition: age_as_of should now be set")
 		}
 
-		h := NewBoxerHandler(bs, nil, ps, testDB)
+		h := NewBoxerHandler(bs, nil, ps, nil, testDB, 0)
 		resp, err := h.enrichBoxerResponse(ctx, fresh)
 		if err != nil {
 			t.Fatalf("enrich: %v", err)
@@ -273,4 +274,163 @@ func TestEnrichBoxerResponse_AgeAndStage(t *testing.T) {
 			t.Fatal("career stage should be set for an AI boxer")
 		}
 	})
+}
+
+func TestBoxerHandler_GoalsEnrichment(t *testing.T) {
+	testDB, _ := db.FreshDatabaseWithMigrations(t, "boxer_goals", true)
+	if testDB == nil {
+		t.Skip("FreshDatabase returned nil - PostgreSQL not available")
+	}
+	ctx := context.Background()
+
+	mkBoxer := func(name string) *model.Boxer {
+		var uid int
+		if err := testDB.QueryRowContext(ctx,
+			`INSERT INTO users (username, email, hashed_password, created_at, updated_at)
+			 VALUES ($1, $2, $3, NOW(), NOW()) RETURNING id`,
+			"goals_"+name, name+"@example.com", "hashed").Scan(&uid); err != nil {
+			t.Fatalf("create user: %v", err)
+		}
+		b := &model.Boxer{UserID: uid, Name: name, Health: 100, Energy: 100, Strength: 70, Defense: 60, Agility: 80, Level: 1}
+		if err := store.NewBoxerStore(testDB).Create(ctx, b); err != nil {
+			t.Fatalf("create boxer: %v", err)
+		}
+		return b
+	}
+
+	playerBoxer := mkBoxer("player")
+	aiBoxer := mkBoxer("ai")
+	agingBoxer := mkBoxer("aging")
+	ps := store.NewPersonaStore(testDB)
+	for _, b := range []*model.Boxer{aiBoxer, agingBoxer} {
+		if err := ps.Upsert(ctx, &model.Persona{BoxerID: b.ID, Archetype: "Brawler", Aggression: 80, Discipline: 40, Ambition: 60, Caution: 30, Potential: 90}); err != nil {
+			t.Fatalf("Upsert persona for boxer %d: %v", b.ID, err)
+		}
+	}
+
+	// The fresh-goal window is measured against world-clock game time (which
+	// runs from 2030), so goal rows are stamped with game time, not the wall
+	// clock — otherwise a "fresh" goal inserted at wall-clock now would look
+	// ~3 years old to the filter.
+	gameNow := time.Now()
+	if gt, err := (&model.WorldClockModel{}).GetCurrentGameTime(ctx, testDB); err == nil && !gt.IsZero() {
+		gameNow = gt
+	}
+
+	gs := store.NewGoalStore(testDB)
+
+	id, err := gs.Insert(ctx, aiBoxer.ID, model.Goal{Type: "rank_target", Params: map[string]any{"criterion": "overall", "rank": 5}, Priority: 0.7, Status: model.GoalActive})
+	if err != nil {
+		t.Fatalf("Insert goal: %v", err)
+	}
+	if _, err := testDB.ExecContext(ctx, `UPDATE goals SET created_at = $1, updated_at = $1 WHERE id = $2`, gameNow, id); err != nil {
+		t.Fatalf("stamp created_at: %v", err)
+	}
+
+	oldID, err := gs.Insert(ctx, agingBoxer.ID, model.Goal{Type: "skill_target", Params: map[string]any{"stat": "defense", "value": 80}, Priority: 0.6, Status: model.GoalActive})
+	if err != nil {
+		t.Fatalf("Insert goal: %v", err)
+	}
+	if _, err := testDB.ExecContext(ctx, `UPDATE goals SET created_at = $1, updated_at = $1 WHERE id = $2`, gameNow.Add(-40*24*time.Hour), oldID); err != nil {
+		t.Fatalf("stamp created_at: %v", err)
+	}
+
+	h := NewBoxerHandler(store.NewBoxerStore(testDB), nil, ps, gs, testDB, 30*24*time.Hour)
+
+	gotPlayer, err := h.enrichBoxerResponse(ctx, playerBoxer)
+	if err != nil {
+		t.Fatalf("enrich player: %v", err)
+	}
+	if gotPlayer.Persona != nil {
+		t.Fatalf("player boxer should have nil persona, got %+v", gotPlayer.Persona)
+	}
+	if len(gotPlayer.ActiveGoals) != 0 {
+		t.Fatalf("player boxer must have zero active goals, got %d", len(gotPlayer.ActiveGoals))
+	}
+
+	gotAI, err := h.enrichBoxerResponse(ctx, aiBoxer)
+	if err != nil {
+		t.Fatalf("enrich AI: %v", err)
+	}
+	if len(gotAI.ActiveGoals) < 1 {
+		t.Fatalf("AI boxer should have at least one active goal, got %d", len(gotAI.ActiveGoals))
+	}
+	if gotAI.ActiveGoals[0].Type != "rank_target" {
+		t.Fatalf("goal type mismatch: %s", gotAI.ActiveGoals[0].Type)
+	}
+
+	gotOld, err := h.enrichBoxerResponse(ctx, agingBoxer)
+	if err != nil {
+		t.Fatalf("enrich aging: %v", err)
+	}
+	if len(gotOld.ActiveGoals) != 0 {
+		t.Fatalf("a goal older than the max age must be filtered out, got %d goals", len(gotOld.ActiveGoals))
+	}
+}
+
+func TestBoxerHandler_GoalsJSON(t *testing.T) {
+	testDB, _ := db.FreshDatabaseWithMigrations(t, "boxer_goals_json", true)
+	if testDB == nil {
+		t.Skip("FreshDatabase returned nil - PostgreSQL not available")
+	}
+	ctx := context.Background()
+
+	mkBoxer := func(name string) *model.Boxer {
+		var uid int
+		if err := testDB.QueryRowContext(ctx,
+			`INSERT INTO users (username, email, hashed_password, created_at, updated_at)
+			 VALUES ($1, $2, $3, NOW(), NOW()) RETURNING id`,
+			"goalsjson_"+name, name+"@example.com", "hashed").Scan(&uid); err != nil {
+			t.Fatalf("create user: %v", err)
+		}
+		b := &model.Boxer{UserID: uid, Name: name, Health: 100, Energy: 100, Strength: 70, Defense: 60, Agility: 80, Level: 1}
+		if err := store.NewBoxerStore(testDB).Create(ctx, b); err != nil {
+			t.Fatalf("create boxer: %v", err)
+		}
+		return b
+	}
+
+	playerBoxer := mkBoxer("player")
+	aiBoxer := mkBoxer("ai")
+	ps := store.NewPersonaStore(testDB)
+	if err := ps.Upsert(ctx, &model.Persona{BoxerID: aiBoxer.ID, Archetype: "Brawler", Aggression: 80, Discipline: 40, Ambition: 60, Caution: 30, Potential: 90}); err != nil {
+		t.Fatalf("Upsert persona: %v", err)
+	}
+	gameNow := time.Now()
+	if gt, err := (&model.WorldClockModel{}).GetCurrentGameTime(ctx, testDB); err == nil && !gt.IsZero() {
+		gameNow = gt
+	}
+	gs := store.NewGoalStore(testDB)
+	id, err := gs.Insert(ctx, aiBoxer.ID, model.Goal{Type: "record_target", Params: map[string]any{"wins": 10}, Priority: 0.8, Status: model.GoalActive})
+	if err != nil {
+		t.Fatalf("Insert goal: %v", err)
+	}
+	if _, err := testDB.ExecContext(ctx, `UPDATE goals SET created_at = $1, updated_at = $1 WHERE id = $2`, gameNow, id); err != nil {
+		t.Fatalf("stamp created_at: %v", err)
+	}
+
+	h := NewBoxerHandler(store.NewBoxerStore(testDB), nil, ps, gs, testDB, 30*24*time.Hour)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/boxers/"+strconv.Itoa(playerBoxer.ID), nil)
+	h.GetBoxer(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GetBoxer player: %d %s", w.Code, w.Body.String())
+	}
+	if !bytes.Contains(w.Body.Bytes(), []byte(`"active_goals":[]`)) {
+		t.Fatalf("player boxer response must contain \"active_goals\":[], got %s", w.Body.String())
+	}
+
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest("GET", "/boxers/"+strconv.Itoa(aiBoxer.ID), nil)
+	h.GetBoxer(w2, req2)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("GetBoxer AI: %d %s", w2.Code, w2.Body.String())
+	}
+	body := w2.Body.String()
+	if !bytes.Contains(w2.Body.Bytes(), []byte(`"type":"record_target"`)) ||
+		!bytes.Contains(w2.Body.Bytes(), []byte(`"wins":10`)) ||
+		!bytes.Contains(w2.Body.Bytes(), []byte(`"status":"active"`)) {
+		t.Fatalf("AI boxer response must contain the active goal's type/params/status, got %s", body)
+	}
 }

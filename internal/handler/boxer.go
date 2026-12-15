@@ -19,17 +19,21 @@ type BoxerHandler struct {
 	boxerStore          *store.BoxerStore
 	scheduledEventStore *store.ScheduledEventStore
 	personaStore        *store.PersonaStore // nil-safe: if nil, persona stays null
+	goalStore           *store.GoalStore    // nil-safe: if nil, active_goals stays empty
 	db                  *sql.DB             // nil-safe: if nil, currentAge falls back to stored age
+	goalMaxAge          time.Duration       // 0 = no max-age filter on active goals
 }
 
 func NewBoxerHandler(boxerStore *store.BoxerStore, scheduledEventStore *store.ScheduledEventStore,
-	personaStore *store.PersonaStore, db *sql.DB,
+	personaStore *store.PersonaStore, goalStore *store.GoalStore, db *sql.DB, goalMaxAge time.Duration,
 ) *BoxerHandler {
 	return &BoxerHandler{
 		boxerStore:          boxerStore,
 		scheduledEventStore: scheduledEventStore,
 		personaStore:        personaStore,
+		goalStore:           goalStore,
 		db:                  db,
+		goalMaxAge:          goalMaxAge,
 	}
 }
 
@@ -103,7 +107,39 @@ func (h *BoxerHandler) enrichBoxerResponse(ctx context.Context, boxer *model.Box
 		response.CareerStage = &stage
 	}
 
+	// Populate active career goals for AI boxers (MAT-184). Player boxers (no
+	// persona row) and handlers without a goal store always get an empty
+	// slice (JSON []), never null.
+	if response.Persona != nil && h.goalStore != nil {
+		response.ActiveGoals = h.activeGoals(ctx, boxer.ID)
+	} else {
+		response.ActiveGoals = []model.Goal{}
+	}
+
 	return response, nil
+}
+
+// activeGoals returns the boxer's active career goals (MAT-184), fresh-filtered
+// against world-clock game time when a max age is configured. Any failure path
+// degrades to an empty slice: reading goals must never break GetBoxer.
+func (h *BoxerHandler) activeGoals(ctx context.Context, boxerID int) []model.Goal {
+	gameNow := time.Now()
+	if h.db != nil {
+		if gt, err := (&model.WorldClockModel{}).GetCurrentGameTime(ctx, h.db); err == nil && !gt.IsZero() {
+			gameNow = gt
+		}
+	}
+	goals, err := h.goalStore.GetActiveFresh(ctx, boxerID, gameNow, h.goalMaxAge)
+	if err != nil {
+		goals, err = h.goalStore.GetActive(ctx, boxerID)
+		if err != nil {
+			return []model.Goal{}
+		}
+	}
+	if goals == nil {
+		goals = []model.Goal{}
+	}
+	return goals
 }
 
 // currentAge returns the boxer's current age: the stored age advanced by the
