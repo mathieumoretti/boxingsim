@@ -47,3 +47,10 @@ func (s *DecisionService) RecordDecision(ctx context.Context, rec ai.DecisionRec
 func (s *DecisionService) AlreadyRecordedTx(ctx context.Context, tx *sql.Tx, eventID int) (bool, error) {
 	return s.store.AlreadyRecordedTx(ctx, tx, eventID)
 }
+
+// RecordedForTx reports whether a decision for the boxer in the given
+// subsystem already carries anchorKey=anchorValue in its inputs, inside the
+// caller's transaction (MAT-184 idempotency guard, any subsystem/anchor).
+func (s *DecisionService) RecordedForTx(ctx context.Context, tx *sql.Tx, subsystem string, boxerID int, anchorKey, anchorValue string) (bool, error) {
+	return s.store.RecordedForTx(ctx, tx, subsystem, boxerID, anchorKey, anchorValue)
+}
