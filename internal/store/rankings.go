@@ -142,7 +142,6 @@ func (s *RankingsStore) GetRankingByPosition(ctx context.Context, boxerID int, c
 				id, name, nickname, wins, losses, draws, knockouts, level, strength,
 				RANK() OVER (ORDER BY ` + orderBySQL + `) as rank_pos
 			FROM boxers
-			WHERE id = $1
 		),
 		total_count AS (
 			SELECT COUNT(*) as count FROM boxers
@@ -153,6 +152,7 @@ func (s *RankingsStore) GetRankingByPosition(ctx context.Context, boxerID int, c
 			r.id, r.name, r.nickname, r.wins, r.losses, r.draws, r.knockouts, r.level, r.strength
 		FROM ranked r
 		CROSS JOIN total_count t
+		WHERE r.id = $1
 	`
 
 	boxer := &model.RankedBoxer{}
