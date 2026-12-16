@@ -5,14 +5,21 @@ package integration
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/mormm/boxing/internal/boxer"
 	"github.com/mormm/boxing/internal/db"
 	"github.com/mormm/boxing/internal/fight"
+	"github.com/mormm/boxing/internal/handler"
 	"github.com/mormm/boxing/internal/model"
 	"github.com/mormm/boxing/internal/platform/config"
+	"github.com/mormm/boxing/internal/platform/logger"
+	"github.com/mormm/boxing/internal/service"
 	"github.com/mormm/boxing/internal/store"
 	"github.com/mormm/boxing/internal/world"
 )
@@ -236,5 +243,109 @@ func TestWorldEventRecordedAtFightEnd(t *testing.T) {
 	}
 	if len(again) != before {
 		t.Fatalf("reprocessing changed world_events count: %d → %d", before, len(again))
+	}
+}
+
+// worldEventAPIResponse mirrors the GET /world/events response shape.
+type worldEventAPIResponse struct {
+	Events []struct {
+		ID         int64  `json:"id"`
+		Type       string `json:"type"`
+		Importance int    `json:"importance"`
+		ActorID    *int   `json:"actor_boxer_id"`
+	} `json:"events"`
+	Pagination struct {
+		Page    int  `json:"page"`
+		Limit   int  `json:"limit"`
+		HasNext bool `json:"has_next"`
+	} `json:"pagination"`
+}
+
+// TestWorldEventsAPI_ListAndFilters exercises GET /world/events: the feed,
+// the boxer/type/importance filters, pagination with has_next, and 400
+// responses for invalid filter values (MAT-181).
+func TestWorldEventsAPI_ListAndFilters(t *testing.T) {
+	wes, _, boxerID := setupWorldEventTest(t)
+	ctx := context.Background()
+
+	now := time.Now().UTC()
+	mustInsert := func(e world.Event) {
+		if _, err := wes.Insert(ctx, e); err != nil {
+			t.Fatalf("Insert: %v", err)
+		}
+	}
+	mustInsert(world.Event{Type: world.EventFightResult, Importance: world.ImportanceMinor, ActorID: boxerID, OccurredAt: now})
+	mustInsert(world.Event{Type: world.EventRetirement, Importance: world.ImportanceMajor, ActorID: boxerID, OccurredAt: now})
+	mustInsert(world.Event{Type: world.EventUpset, Importance: world.ImportanceWorld, ActorID: boxerID, OccurredAt: now})
+
+	h := handler.NewWorldEventHandler(service.NewWorldEventService(wes, world.DefaultImportanceRules, *logger.New("TEST")))
+	get := func(t *testing.T, target string) (int, worldEventAPIResponse) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		rr := httptest.NewRecorder()
+		h.List(rr, req)
+		var resp worldEventAPIResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("unmarshal %s (status %d): %v\nbody: %s", target, rr.Code, err, rr.Body.String())
+		}
+		return rr.Code, resp
+	}
+
+	// Full feed: all three events, newest first.
+	code, resp := get(t, "/world/events")
+	if code != http.StatusOK {
+		t.Fatalf("GET /world/events status = %d, want 200", code)
+	}
+	if len(resp.Events) != 3 {
+		t.Fatalf("feed len = %d, want 3", len(resp.Events))
+	}
+	if resp.Events[0].Type != string(world.EventUpset) {
+		t.Fatalf("feed[0].type = %q, want %q (newest first)", resp.Events[0].Type, world.EventUpset)
+	}
+	if resp.Events[0].ActorID == nil || *resp.Events[0].ActorID != boxerID {
+		t.Fatalf("feed[0].actor_boxer_id = %v, want %d", resp.Events[0].ActorID, boxerID)
+	}
+	if resp.Pagination.Page != 1 || resp.Pagination.Limit != 20 || resp.Pagination.HasNext {
+		t.Fatalf("pagination = %+v, want page 1 limit 20 has_next false", resp.Pagination)
+	}
+
+	// Type filter.
+	if _, resp := get(t, "/world/events?type=retirement"); len(resp.Events) != 1 || resp.Events[0].Type != "retirement" {
+		t.Fatalf("type filter: %+v, want exactly the retirement event", resp.Events)
+	}
+
+	// Importance floor filter.
+	if _, resp := get(t, "/world/events?importance_min=2"); len(resp.Events) != 2 {
+		t.Fatalf("importance_min=2: got %d events, want 2", len(resp.Events))
+	}
+
+	// Boxer filter (actor or target).
+	if _, resp := get(t, "/world/events?boxer_id=999999"); len(resp.Events) != 0 {
+		t.Fatalf("boxer_id=999999 (unrelated): got %d events, want 0", len(resp.Events))
+	}
+	if _, resp := get(t, "/world/events?boxer_id="+strconv.Itoa(boxerID)); len(resp.Events) != 3 {
+		t.Fatalf("boxer_id=%d: got %d events, want 3", boxerID, len(resp.Events))
+	}
+
+	// Pagination with has_next.
+	if _, resp := get(t, "/world/events?limit=2"); len(resp.Events) != 2 || !resp.Pagination.HasNext {
+		t.Fatalf("limit=2: got %+v, want 2 events has_next true", resp)
+	}
+	if _, resp := get(t, "/world/events?limit=2&page=2"); len(resp.Events) != 1 || resp.Pagination.HasNext {
+		t.Fatalf("limit=2&page=2: got %+v, want 1 event has_next false", resp)
+	}
+
+	// Invalid filter values → 400.
+	for _, target := range []string{
+		"/world/events?type=bogus",
+		"/world/events?importance_min=9",
+		"/world/events?boxer_id=abc",
+	} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		rr := httptest.NewRecorder()
+		h.List(rr, req)
+		if rr.Code != http.StatusBadRequest {
+			t.Errorf("GET %s status = %d, want 400", target, rr.Code)
+		}
 	}
 }
