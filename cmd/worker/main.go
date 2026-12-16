@@ -146,8 +146,9 @@ func main() {
 	})
 
 	// MAT-181: Record world events transactionally with each finished fight
+	worldEventStore := store.NewWorldEventStore(db.DB)
 	fightSvc.SetWorldEvents(
-		store.NewWorldEventStore(db.DB),
+		worldEventStore,
 		rankingsStore,
 		world.ImportanceRules{
 			UpsetMinRankGap:  cfg.WorldEvents.UpsetMinRankGap,
@@ -202,6 +203,7 @@ func main() {
 	eventProcessor := service.NewEventProcessor(eventStore, boxerStore, fightSvc, fatigueService, recoveryService, *lg) // MAT-154: Inject recovery service for health restoration
 	eventProcessor.SetDevelopmentService(developmentService)                                                            // MAT-183
 	eventProcessor.SetGoalService(goalService)                                                                          // MAT-184
+	goalService.SetWorldEvents(worldEventStore)                                                                         // MAT-181
 
 	// MAT-143: Initialize cleanup service for old failed events
 	cleanupService := service.NewEventCleanupService(eventStore, fightStore, cfg.Events.Cleanup, lg)
