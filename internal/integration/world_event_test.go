@@ -14,6 +14,7 @@ import (
 
 	"github.com/mormm/boxing/internal/boxer"
 	"github.com/mormm/boxing/internal/db"
+	"github.com/mormm/boxing/internal/domain"
 	"github.com/mormm/boxing/internal/fight"
 	"github.com/mormm/boxing/internal/handler"
 	"github.com/mormm/boxing/internal/model"
@@ -243,6 +244,100 @@ func TestWorldEventRecordedAtFightEnd(t *testing.T) {
 	}
 	if len(again) != before {
 		t.Fatalf("reprocessing changed world_events count: %d → %d", before, len(again))
+	}
+}
+
+// TestWorldEventRecordedOnGoalAchievement verifies that an achieved AI career
+// goal produces exactly one goal_achieved world event in the goal-resolution
+// transaction, and that reprocessing the same fight does not duplicate it
+// (MAT-181, ADR-010 §6-7).
+func TestWorldEventRecordedOnGoalAchievement(t *testing.T) {
+	wes, testDB, boxerID := setupWorldEventTest(t)
+	ctx := context.Background()
+
+	var userID int
+	if err := testDB.QueryRowContext(ctx, `SELECT user_id FROM boxers WHERE id = $1`, boxerID).Scan(&userID); err != nil {
+		t.Fatalf("look up user: %v", err)
+	}
+	opponentID := newTestBoxer(t, store.NewBoxerStore(testDB), ctx, userID, "Rival Boxer")
+
+	// The AI boxer: a persona makes OnFightCompleted evaluate goals.
+	personaStore := store.NewPersonaStore(testDB)
+	if err := personaStore.Upsert(ctx, &model.Persona{
+		BoxerID:    boxerID,
+		Archetype:  "grinder",
+		Aggression: 0.6,
+		Discipline: 0.5,
+		Ambition:   0.7,
+		Caution:    0.4,
+		Potential:  0.5,
+	}); err != nil {
+		t.Fatalf("upsert persona: %v", err)
+	}
+
+	// An active rival_challenge goal on the opponent: defeating the rival
+	// achieves it.
+	now := time.Now().UTC()
+	goalStore := store.NewGoalStore(testDB)
+	if _, err := goalStore.Insert(ctx, boxerID, model.Goal{
+		Type:     "rival_challenge",
+		Params:   map[string]any{"boxer_id": opponentID},
+		Priority: 1.0,
+	}, now); err != nil {
+		t.Fatalf("insert goal: %v", err)
+	}
+
+	// A completed fight won by the AI boxer against the rival.
+	var fightID int
+	err := testDB.QueryRowContext(ctx, `
+		INSERT INTO fights (boxer1_id, boxer2_id, status, winner_id, round, created_at, updated_at)
+		VALUES ($1, $2, 'completed', $1, 12, NOW(), NOW()) RETURNING id`,
+		boxerID, opponentID).Scan(&fightID)
+	if err != nil {
+		t.Fatalf("insert completed fight: %v", err)
+	}
+
+	boxerStore := store.NewBoxerStore(testDB)
+	lg := logger.New("TEST")
+	goalSvc := service.NewGoalService(testDB, boxerStore, personaStore,
+		store.NewFightStore(testDB), store.NewRankingsStore(testDB), goalStore,
+		30*24*time.Hour, 1, 3, *lg)
+	goalSvc.SetWorldEvents(wes)
+
+	if err := goalSvc.OnFightCompleted(ctx, domain.BoxerID(boxerID), fightID, now); err != nil {
+		t.Fatalf("OnFightCompleted: %v", err)
+	}
+
+	countGoalEvents := func() []store.WorldEvent {
+		list, err := wes.List(ctx, store.WorldEventFilter{Type: world.EventGoalAchieved}, 100, 0)
+		if err != nil {
+			t.Fatalf("List(goal_achieved): %v", err)
+		}
+		return list
+	}
+
+	events := countGoalEvents()
+	if len(events) != 1 {
+		t.Fatalf("goal_achieved events = %d, want 1: %+v", len(events), events)
+	}
+	e := events[0]
+	if e.ActorID != boxerID || e.FightID != fightID {
+		t.Errorf("event actor/fight = %d/%d, want %d/%d", e.ActorID, e.FightID, boxerID, fightID)
+	}
+	if e.Importance != world.ImportanceMinor {
+		t.Errorf("importance = %d, want %d (ADR-010 §7: goals are minor for now)", e.Importance, world.ImportanceMinor)
+	}
+	if e.Data["goal_type"] != "rival_challenge" {
+		t.Errorf("data.goal_type = %v, want rival_challenge", e.Data["goal_type"])
+	}
+
+	// Idempotent reprocessing: the decision log guards the second call, so no
+	// duplicate event may appear.
+	if err := goalSvc.OnFightCompleted(ctx, domain.BoxerID(boxerID), fightID, now); err != nil {
+		t.Fatalf("OnFightCompleted re-run: %v", err)
+	}
+	if again := countGoalEvents(); len(again) != 1 {
+		t.Fatalf("reprocessing changed goal_achieved count: 1 → %d", len(again))
 	}
 }
 
