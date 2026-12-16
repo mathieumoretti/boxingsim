@@ -8,8 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mormm/boxing/internal/boxer"
 	"github.com/mormm/boxing/internal/db"
+	"github.com/mormm/boxing/internal/fight"
 	"github.com/mormm/boxing/internal/model"
+	"github.com/mormm/boxing/internal/platform/config"
 	"github.com/mormm/boxing/internal/store"
 	"github.com/mormm/boxing/internal/world"
 )
@@ -154,5 +157,84 @@ func TestWorldEventStore_RejectsInvalidType(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected error for invalid event type, got nil")
+	}
+}
+
+// TestWorldEventRecordedAtFightEnd verifies that a simulated fight writes a
+// fight_result world event linked to the fight, and that reprocessing a
+// completed fight does not duplicate the events (MAT-181).
+func TestWorldEventRecordedAtFightEnd(t *testing.T) {
+	wes, testDB, boxerID := setupWorldEventTest(t)
+	ctx := context.Background()
+
+	// A second boxer for the opponent.
+	var userID int
+	if err := testDB.QueryRowContext(ctx, `SELECT user_id FROM boxers WHERE id = $1`, boxerID).Scan(&userID); err != nil {
+		t.Fatalf("look up user for second boxer: %v", err)
+	}
+	opponentID := newTestBoxer(t, store.NewBoxerStore(testDB), ctx, userID, "Opponent Boxer")
+
+	cfg, _ := config.Load()
+	if cfg == nil {
+		cfg = &config.Config{}
+	}
+	if cfg.Fight.Simulation.MaxRounds == 0 {
+		cfg.Fight.Simulation = config.FightSimulationConfig{
+			Version:          "1.0.0",
+			MaxRounds:        12,
+			DamageMultiplier: 0.1,
+			EvasionThreshold: 0.4,
+			EnergyDrain:      10.0,
+			ExperienceGain:   50.0,
+		}
+	}
+
+	boxerStore := store.NewBoxerStore(testDB)
+	fightSvc := fight.NewFightService(store.NewFightStore(testDB), boxerStore, cfg, boxer.NewBoxerService(boxerStore), nil)
+	fightSvc.SetWorldEvents(store.NewWorldEventStore(testDB), store.NewRankingsStore(testDB), world.DefaultImportanceRules)
+
+	f, err := fightSvc.Schedule(boxerID, opponentID, time.Now().UTC().Add(time.Hour))
+	if err != nil {
+		t.Fatalf("Schedule: %v", err)
+	}
+
+	if err := fightSvc.SimulateFight(f.ID); err != nil {
+		t.Fatalf("SimulateFight: %v", err)
+	}
+
+	events, err := wes.List(ctx, store.WorldEventFilter{}, 100, 0)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+
+	found := false
+	for _, e := range events {
+		if e.Type != world.EventFightResult || e.FightID != f.ID {
+			continue
+		}
+		found = true
+		if e.ActorID != boxerID && e.ActorID != opponentID {
+			t.Errorf("fight_result actor = %d, want %d or %d", e.ActorID, boxerID, opponentID)
+		}
+		if e.Importance < 1 || e.Importance > 3 {
+			t.Errorf("fight_result importance = %d, want 1-3", e.Importance)
+		}
+	}
+	if !found {
+		t.Fatalf("no fight_result event recorded for fight %d; got %+v", f.ID, events)
+	}
+
+	// Idempotent reprocessing: the fight is no longer 'scheduled', so a second
+	// SimulateFight must be a no-op and must not duplicate world events.
+	before := len(events)
+	if err := fightSvc.SimulateFight(f.ID); err != nil {
+		t.Fatalf("SimulateFight re-run: %v", err)
+	}
+	again, err := wes.List(ctx, store.WorldEventFilter{}, 100, 0)
+	if err != nil {
+		t.Fatalf("List after re-run: %v", err)
+	}
+	if len(again) != before {
+		t.Fatalf("reprocessing changed world_events count: %d → %d", before, len(again))
 	}
 }

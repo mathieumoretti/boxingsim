@@ -2,6 +2,7 @@ package fight
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -14,6 +15,7 @@ import (
 	"github.com/mormm/boxing/internal/platform/config"
 	"github.com/mormm/boxing/internal/platform/logger"
 	"github.com/mormm/boxing/internal/store"
+	"github.com/mormm/boxing/internal/world"
 )
 
 type Fight struct {
@@ -41,6 +43,9 @@ type FightService struct {
 	eventStore    *store.ScheduledEventStore
 	onFightEnd    func(ctx context.Context, boxer1ID, boxer2ID int) error                                             // Callback for post-fight processing (MAT-115)
 	onFightSimEnd func(ctx context.Context, boxer1ID, boxer2ID int, boxer1HealthLost, boxer2HealthLost float64) error // MAT-153: Recovery scheduling callback
+	worldEvents   *store.WorldEventStore                                                                              // MAT-181: world event log (nil = recording disabled)
+	rankings      *store.RankingsStore                                                                                // MAT-181: power-score rank snapshots
+	eventRules    world.ImportanceRules                                                                               // MAT-181: ADR §7 importance rule table
 }
 
 func NewFightService(fightStore *store.FightStore, boxerStore *store.BoxerStore, cfg *config.Config, boxerSvc *boxer.BoxerService, eventStore *store.ScheduledEventStore) *FightService {
@@ -63,6 +68,15 @@ func (s *FightService) SetOnFightEnd(callback func(ctx context.Context, boxer1ID
 // SetOnFightSimEnd sets a callback to be executed after fight simulation with health data (MAT-153)
 func (s *FightService) SetOnFightSimEnd(callback func(ctx context.Context, boxer1ID, boxer2ID int, boxer1HealthLost, boxer2HealthLost float64) error) {
 	s.onFightSimEnd = callback
+}
+
+// SetWorldEvents enables world event recording at fight end (MAT-181).
+// worldEvents and rankings must both be non-nil; rules is the ADR §7
+// importance rule table (zero-valued fields fall back to the ADR defaults).
+func (s *FightService) SetWorldEvents(worldEvents *store.WorldEventStore, rankings *store.RankingsStore, rules world.ImportanceRules) {
+	s.worldEvents = worldEvents
+	s.rankings = rankings
+	s.eventRules = rules
 }
 
 func (s *FightService) Schedule(boxer1ID, boxer2ID int, scheduledTime time.Time) (*Fight, error) {
@@ -349,6 +363,22 @@ func (s *FightService) SimulateFight(fightID int) error {
 	oldHealth1 := boxer1.Health
 	oldHealth2 := boxer2.Health
 
+	// MAT-181: Pre-fight power-score rank snapshots for world events.
+	// Lookups degrade to rank 0 (unranked) — a failed lookup must not fail the fight.
+	var preRank1, preRank2 int
+	if s.worldEvents != nil && s.rankings != nil {
+		if pos, err := s.rankings.GetRankingByPositionTx(ctx, tx, fight.Boxer1ID, model.RankingByPowerScore); err == nil && pos != nil {
+			preRank1 = pos.Rank
+		} else if err != nil {
+			s.logger.Warn("World events: pre-fight rank lookup failed", "boxer_id", fight.Boxer1ID, "error", err)
+		}
+		if pos, err := s.rankings.GetRankingByPositionTx(ctx, tx, fight.Boxer2ID, model.RankingByPowerScore); err == nil && pos != nil {
+			preRank2 = pos.Rank
+		} else if err != nil {
+			s.logger.Warn("World events: pre-fight rank lookup failed", "boxer_id", fight.Boxer2ID, "error", err)
+		}
+	}
+
 	// Update fight status to in_progress within transaction
 	if err := s.fightStore.UpdateStatusTx(ctx, tx, domain.FightID(fightID), "in_progress"); err != nil {
 		return fmt.Errorf("failed to update fight status: %w", err)
@@ -534,6 +564,14 @@ func (s *FightService) SimulateFight(fightID int) error {
 		// Don't fail the transaction - just log
 	}
 
+	// MAT-181: Record world events atomically with the fight result —
+	// no event without effect, no effect without event.
+	if s.worldEvents != nil && s.rankings != nil {
+		if err := s.recordFightWorldEvents(ctx, tx, fight, boxer1, boxer2, winnerID, isKnockout, preRank1, preRank2); err != nil {
+			return fmt.Errorf("failed to record world events: %w", err)
+		}
+	}
+
 	// Commit the entire transaction - all updates happen atomically
 	if err := tx.Commit(); err != nil {
 		s.logger.Error("Failed to commit fight transaction", "error", err)
@@ -565,6 +603,146 @@ func (s *FightService) SimulateFight(fightID int) error {
 		if err := s.onFightSimEnd(ctx, fight.Boxer1ID, fight.Boxer2ID, boxer1HealthLost, boxer2HealthLost); err != nil {
 			s.logger.Warn("Post-fight recovery scheduling failed", "fight_id", fightID, "error", err)
 			// Don't fail the fight - just log the error
+		}
+	}
+
+	return nil
+}
+
+// recordFightWorldEvents records the world events for a finished fight
+// (MAT-181) inside the caller's transaction: a fight_result event for the
+// outcome, an upset event when a sufficiently lower-ranked boxer wins, and a
+// rank_movement event for each boxer whose power-score rank changed. Any
+// failure aborts the transaction so event and effect commit atomically.
+func (s *FightService) recordFightWorldEvents(
+	ctx context.Context,
+	tx *sql.Tx,
+	fight *model.Fight,
+	boxer1, boxer2 *model.Boxer,
+	winnerID *int,
+	isKnockout bool,
+	preRank1, preRank2 int,
+) error {
+	occurredAt := time.Now().UTC()
+	if fight.EndTime != nil {
+		occurredAt = *fight.EndTime
+	} else if fight.StartTime != nil {
+		occurredAt = *fight.StartTime
+	}
+
+	// Post-fight power-score ranks (boxer rows are already updated in this tx).
+	postRank1, postRank2 := preRank1, preRank2
+	if pos, err := s.rankings.GetRankingByPositionTx(ctx, tx, fight.Boxer1ID, model.RankingByPowerScore); err == nil && pos != nil {
+		postRank1 = pos.Rank
+	}
+	if pos, err := s.rankings.GetRankingByPositionTx(ctx, tx, fight.Boxer2ID, model.RankingByPowerScore); err == nil && pos != nil {
+		postRank2 = pos.Rank
+	}
+
+	insert := func(t world.EventType, in any, actor, target int, data map[string]any) error {
+		importance := world.Classify(s.eventRules, t, in)
+		if _, err := s.worldEvents.InsertTx(ctx, tx, world.Event{
+			Type:       t,
+			Importance: importance,
+			ActorID:    actor,
+			TargetID:   target,
+			FightID:    fight.ID,
+			Data:       data,
+			OccurredAt: occurredAt,
+		}); err != nil {
+			return err
+		}
+		s.logger.Info("World event recorded at fight end",
+			"type", string(t), "importance", int(importance), "fight_id", fight.ID, "actor", actor)
+		return nil
+	}
+
+	method := "decision"
+	if isKnockout {
+		method = "knockout"
+	}
+
+	// The event is about the winner (or boxer1 in a draw); target is the other.
+	actor, target := fight.Boxer1ID, fight.Boxer2ID
+	preRank, postRank := preRank1, postRank1
+	if winnerID != nil {
+		actor = *winnerID
+		if *winnerID == fight.Boxer1ID {
+			target = fight.Boxer2ID
+			preRank, postRank = preRank1, postRank1
+		} else {
+			target = fight.Boxer1ID
+			preRank, postRank = preRank2, postRank2
+		}
+	} else {
+		method = "draw"
+	}
+
+	rankGap := preRank1 - preRank2
+	if rankGap < 0 {
+		rankGap = -rankGap
+	}
+
+	// 1) fight_result — every finished fight is logged (minor unless an upset).
+	if err := insert(world.EventFightResult, world.FightInput{
+		IsKnockout: isKnockout,
+		RankGap:    rankGap,
+		PreRank:    preRank,
+		PostRank:   postRank,
+	}, actor, target, map[string]any{
+		"method":      method,
+		"is_knockout": isKnockout,
+		"round":       fight.Round,
+	}); err != nil {
+		return err
+	}
+
+	// 2) upset — winner ranked at least UpsetMinRankGap places below the loser.
+	if winnerID != nil {
+		loserPreRank := preRank2
+		if *winnerID != fight.Boxer1ID {
+			loserPreRank = preRank1
+		}
+		upsetGap := s.eventRules.UpsetMinRankGap
+		if upsetGap <= 0 {
+			upsetGap = world.DefaultImportanceRules.UpsetMinRankGap
+		}
+		if preRank > 0 && loserPreRank > 0 && preRank > loserPreRank && preRank-loserPreRank >= upsetGap {
+			if err := insert(world.EventUpset, world.FightInput{
+				IsKnockout: isKnockout,
+				RankGap:    preRank - loserPreRank,
+				PreRank:    preRank,
+				PostRank:   postRank,
+			}, actor, target, map[string]any{
+				"winner_pre_rank": preRank,
+				"loser_pre_rank":  loserPreRank,
+				"rank_gap":        preRank - loserPreRank,
+			}); err != nil {
+				return err
+			}
+		}
+	}
+
+	// 3) rank_movement — one event per boxer whose power-score rank changed.
+	for _, m := range []struct {
+		id       int
+		preRank  int
+		postRank int
+	}{
+		{boxer1.ID, preRank1, postRank1},
+		{boxer2.ID, preRank2, postRank2},
+	} {
+		if m.preRank <= 0 || m.postRank <= 0 || m.preRank == m.postRank {
+			continue
+		}
+		if err := insert(world.EventRankMovement, world.RankInput{
+			PreRank:  m.preRank,
+			PostRank: m.postRank,
+		}, m.id, 0, map[string]any{
+			"pre_rank":  m.preRank,
+			"post_rank": m.postRank,
+		}); err != nil {
+			return err
 		}
 	}
 

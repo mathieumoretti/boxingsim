@@ -129,9 +129,14 @@ func (s *RankingsStore) getOrderByExpression(criteria model.RankingCriteria) str
 	}
 }
 
-// GetRankingByPosition retrieves a boxer's current rank by criteria using efficient window functions.
-// This avoids fetching all boxers just to find one boxer's position (MAT-132 performance fix).
-func (s *RankingsStore) GetRankingByPosition(ctx context.Context, boxerID int, criteria model.RankingCriteria) (*model.RankingPosition, error) {
+// queryRower is implemented by both *sql.DB and *sql.Tx.
+type queryRower interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// rankingPosition computes a boxer's rank via window functions on the given
+// querier (db or transaction).
+func (s *RankingsStore) rankingPosition(ctx context.Context, q queryRower, boxerID int, criteria model.RankingCriteria) (*model.RankingPosition, error) {
 	// Build the ORDER BY expression for this criteria
 	orderBySQL := s.getOrderByExpression(criteria)
 
@@ -159,7 +164,7 @@ func (s *RankingsStore) GetRankingByPosition(ctx context.Context, boxerID int, c
 	var rank int
 	var totalBoxers int
 
-	err := s.db.QueryRowContext(ctx, query, boxerID).Scan(
+	err := q.QueryRowContext(ctx, query, boxerID).Scan(
 		&rank,
 		&totalBoxers,
 		&boxer.ID, &boxer.Name, &boxer.Nickname,
@@ -178,6 +183,18 @@ func (s *RankingsStore) GetRankingByPosition(ctx context.Context, boxerID int, c
 		TotalBoxers: totalBoxers,
 		RankedBoxer: boxer,
 	}, nil
+}
+
+// GetRankingByPosition retrieves a boxer's current rank by criteria using efficient window functions.
+// This avoids fetching all boxers just to find one boxer's position (MAT-132 performance fix).
+func (s *RankingsStore) GetRankingByPosition(ctx context.Context, boxerID int, criteria model.RankingCriteria) (*model.RankingPosition, error) {
+	return s.rankingPosition(ctx, s.db, boxerID, criteria)
+}
+
+// GetRankingByPositionTx is GetRankingByPosition executed on the caller's
+// transaction (MAT-181: pre/post-fight rank snapshots inside the fight tx).
+func (s *RankingsStore) GetRankingByPositionTx(ctx context.Context, tx *sql.Tx, boxerID int, criteria model.RankingCriteria) (*model.RankingPosition, error) {
+	return s.rankingPosition(ctx, tx, boxerID, criteria)
 }
 
 // calculateRankingScore computes the ranking score based on criteria (extracted for reuse)

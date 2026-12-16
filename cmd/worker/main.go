@@ -20,6 +20,7 @@ import (
 	"github.com/mormm/boxing/internal/platform/redis"
 	"github.com/mormm/boxing/internal/service"
 	"github.com/mormm/boxing/internal/store"
+	"github.com/mormm/boxing/internal/world"
 )
 
 func main() {
@@ -143,6 +144,17 @@ func main() {
 	fightSvc.SetOnFightEnd(func(ctx context.Context, boxer1ID, boxer2ID int) error {
 		return rankingsService.InvalidateRankingsCache(ctx)
 	})
+
+	// MAT-181: Record world events transactionally with each finished fight
+	fightSvc.SetWorldEvents(
+		store.NewWorldEventStore(db.DB),
+		rankingsStore,
+		world.ImportanceRules{
+			UpsetMinRankGap:  cfg.WorldEvents.UpsetMinRankGap,
+			RankMovementTopN: cfg.WorldEvents.RankMovementTopN,
+			WorldTopN:        cfg.WorldEvents.WorldTopN,
+		},
+	)
 
 	// MAT-153: Wire up recovery scheduling callback for post-fight health damage
 	fightSvc.SetOnFightSimEnd(func(ctx context.Context, boxer1ID, boxer2ID int, boxer1HealthLost, boxer2HealthLost float64) error {
