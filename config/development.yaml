@@ -40,3 +40,8 @@ events:
 development:                  # AI boxer development (MAT-183)
   period_days: 7              # Evaluate each AI boxer's growth/decline weekly (game time)
   max_delta: 3.0              # Max stat swing per stat per evaluation
+
+goals:                        # AI career goals (MAT-184)
+  max_age_days: 30            # Active goals expire after this many game days
+  max_active: 3               # Max simultaneous active goals per boxer
+  min_active: 1               # Re-select when active set drops below this

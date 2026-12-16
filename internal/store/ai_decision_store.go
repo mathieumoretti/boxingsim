@@ -207,6 +207,25 @@ func (s *AIDecisionStore) AlreadyRecordedTx(ctx context.Context, tx *sql.Tx, eve
 	return n > 0, nil
 }
 
+// RecordedForTx reports whether any decision for the boxer in the given
+// subsystem already carries anchorKey=anchorValue in its inputs JSONB,
+// inside the caller's transaction (MAT-184 idempotency guard, generalizing
+// AlreadyRecordedTx to any subsystem/anchor pair — e.g. goals per fight id).
+func (s *AIDecisionStore) RecordedForTx(ctx context.Context, tx *sql.Tx, subsystem string, boxerID int, anchorKey, anchorValue string) (bool, error) {
+	var n int
+	err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM ai_decisions
+		WHERE subsystem = $1
+		AND boxer_id = $2
+		AND inputs->>$3 = $4`,
+		subsystem, boxerID, anchorKey, anchorValue).Scan(&n)
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 // CountByBoxer returns the number of logged decisions for the boxer.
 func (s *AIDecisionStore) CountByBoxer(ctx context.Context, boxerID domain.BoxerID) (int64, error) {
 	if !boxerID.IsValid() {

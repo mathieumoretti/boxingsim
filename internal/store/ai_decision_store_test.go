@@ -115,6 +115,66 @@ func TestAIDecisionStore_UnknownSubsystemRejectedByCheck(t *testing.T) {
 	}
 }
 
+func TestAIDecisionStore_RecordedForTx(t *testing.T) {
+	testDB := setupTestDB(t)
+	if testDB == nil {
+		t.Skip("no test database")
+	}
+	ctx := context.Background()
+	boxers := setupTestBoxers(t, ctx, testDB, NewBoxerStore(testDB))
+	store := NewAIDecisionStore(testDB)
+
+	goalsRec := ai.DecisionRecord{
+		BoxerID: boxers[0], DecidedAt: domain.FromTime(time.Unix(100*3600, 0)),
+		Subsystem: ai.SubsystemGoals, EngineVersion: ai.VersionGoals,
+		Seed: 1, Action: "post_fight", Inputs: map[string]any{"fight_id": 77},
+	}
+	if _, err := store.Log(ctx, goalsRec); err != nil {
+		t.Fatalf("Log goals record: %v", err)
+	}
+
+	devRec := ai.DecisionRecord{
+		BoxerID: boxers[1], DecidedAt: domain.FromTime(time.Unix(100*3600, 0)),
+		Subsystem: ai.SubsystemDevelopment, EngineVersion: ai.VersionDevelopment,
+		Seed: 2, Action: "develop", Inputs: map[string]any{"event_id": 9},
+	}
+	if _, err := store.Log(ctx, devRec); err != nil {
+		t.Fatalf("Log development record: %v", err)
+	}
+
+	tx, err := testDB.Begin()
+	if err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	check := func(name, subsystem string, boxerID int, key, value string, want bool) {
+		t.Helper()
+		got, err := store.RecordedForTx(ctx, tx, subsystem, boxerID, key, value)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got != want {
+			t.Fatalf("%s: RecordedForTx(%q, %d, %q, %q) = %v, want %v", name, subsystem, boxerID, key, value, got, want)
+		}
+	}
+
+	check("match", "goals", int(boxers[0]), "fight_id", "77", true)
+	check("other anchor value", "goals", int(boxers[0]), "fight_id", "78", false)
+	check("other subsystem", "development", int(boxers[0]), "fight_id", "77", false)
+	check("other boxer", "goals", int(boxers[1]), "fight_id", "77", false)
+
+	// Regression: AlreadyRecordedTx keeps working, and the generalized guard
+	// agrees with it for the development subsystem's event_id anchor.
+	if got, err := store.AlreadyRecordedTx(ctx, tx, 9); err != nil || !got {
+		t.Fatalf("AlreadyRecordedTx(9) = %v (%v), want true", got, err)
+	}
+	if got, err := store.AlreadyRecordedTx(ctx, tx, 10); err != nil || got {
+		t.Fatalf("AlreadyRecordedTx(10) = %v (%v), want false", got, err)
+	}
+	check("development anchor", "development", int(boxers[1]), "event_id", "9", true)
+}
+
 func TestAIDecisionStore_GetByIDNotFound(t *testing.T) {
 	testDB := setupTestDB(t)
 	if testDB == nil {

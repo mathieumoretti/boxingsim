@@ -180,9 +180,16 @@ func main() {
 		db.DB, boxerStore, trainingSessionStore, store.NewPersonaStore(db.DB), eventStore,
 		time.Duration(cfg.Development.PeriodDays)*24*time.Hour, cfg.Development.MaxDelta, *lg)
 
+	// MAT-184: Initialize goal service for post-fight AI career-goal evaluation
+	goalService := service.NewGoalService(
+		db.DB, boxerStore, store.NewPersonaStore(db.DB), fightStore, rankingsStore,
+		store.NewGoalStore(db.DB), time.Duration(cfg.Goals.MaxAgeDays)*24*time.Hour,
+		cfg.Goals.MinActive, cfg.Goals.MaxActive, *lg)
+
 	// Initialize event processor (for scheduled events)
 	eventProcessor := service.NewEventProcessor(eventStore, boxerStore, fightSvc, fatigueService, recoveryService, *lg) // MAT-154: Inject recovery service for health restoration
 	eventProcessor.SetDevelopmentService(developmentService)                                                            // MAT-183
+	eventProcessor.SetGoalService(goalService)                                                                          // MAT-184
 
 	// MAT-143: Initialize cleanup service for old failed events
 	cleanupService := service.NewEventCleanupService(eventStore, fightStore, cfg.Events.Cleanup, lg)

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"log"
 	"math/rand"
@@ -322,6 +323,7 @@ func seedAIPopulationWithCount(db *sql.DB, authService *auth.AuthService, count 
 	// Create each boxer in the database
 	successCount := 0
 	failCount := 0
+	var createdBoxers []model.Boxer // MAT-184: created this run; the goal-seeding second pass needs their stats
 
 	ctx := context.Background()
 
@@ -370,6 +372,7 @@ func seedAIPopulationWithCount(db *sql.DB, authService *auth.AuthService, count 
 		}
 
 		successCount++
+		createdBoxers = append(createdBoxers, *createdBoxer)
 
 		// Print boxer details
 		nicknameDisplay := "N/A"
@@ -379,6 +382,25 @@ func seedAIPopulationWithCount(db *sql.DB, authService *auth.AuthService, count 
 		fmt.Printf("  Created: %s (%s) - L%d [STR:%.1f DEF:%.1f AGI:%.1f]\n",
 			createdBoxer.Name, nicknameDisplay, createdBoxer.Level,
 			createdBoxer.Strength, createdBoxer.Defense, createdBoxer.Agility)
+	}
+
+	// MAT-184: seed each boxer created this run with a deterministic initial
+	// goal set. The rival pool is the created AI population minus the boxer
+	// itself (GenerateInitialGoals' Select guards self again). Best-effort,
+	// same warn-and-continue semantics as the persona/age writes above.
+	for i := range createdBoxers {
+		boxerID := createdBoxers[i].ID
+		pool := make([]int, 0, len(createdBoxers))
+		for j := range createdBoxers {
+			if createdBoxers[j].ID != boxerID {
+				pool = append(pool, createdBoxers[j].ID)
+			}
+		}
+		persona := seeding.GeneratePersona(worldSeed, boxerID)
+		initialGoals := seeding.GenerateInitialGoals(worldSeed, boxerID, persona, createdBoxers[i], pool)
+		if err := insertGoalsRows(db, ctx, boxerID, initialGoals, asOf); err != nil {
+			log.Printf("Warning: failed to seed goals for AI boxer %d: %v", boxerID, err)
+		}
 	}
 
 	fmt.Printf("\nAI Population Seeding Complete!\n")
@@ -417,4 +439,27 @@ func setBoxerAge(db *sql.DB, ctx context.Context, boxerID int, age int, asOf tim
 		UPDATE boxers SET age = $1, age_as_of = $2, updated_at = now() WHERE id = $3`,
 		age, asOf, boxerID)
 	return err
+}
+
+// insertGoalsRows writes one AI boxer's seeded initial goal set (MAT-184).
+// Raw SQL here because internal/db cannot import internal/store (that would
+// be a store->db->store import cycle) — see upsertPersonaRow. Mirrors
+// store.GoalStore.Insert; keep in sync if the goals schema changes.
+// asOf is the current GAME time (world clock): goal timestamps are game time
+// because the max-age and API freshness windows are measured in game time —
+// see the GoalStore doc.
+func insertGoalsRows(db *sql.DB, ctx context.Context, boxerID int, gs []model.Goal, asOf time.Time) error {
+	for _, g := range gs {
+		params, err := json.Marshal(g.Params)
+		if err != nil {
+			return fmt.Errorf("marshal params for %s goal of boxer %d: %w", g.Type, boxerID, err)
+		}
+		if _, err := db.ExecContext(ctx, `
+			INSERT INTO goals (boxer_id, type, params, priority, status, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, 'active', $5, $5)`,
+			boxerID, g.Type, params, g.Priority, asOf); err != nil {
+			return err
+		}
+	}
+	return nil
 }

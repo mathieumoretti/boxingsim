@@ -101,7 +101,7 @@ func TestSeedPopulation_AgeMatchesGenerator(t *testing.T) {
 
 	// API contract (acceptance criterion "API returns age/stage after
 	// regeneration"): GET /boxers/{id} returns age and career_stage for an AI boxer.
-	h := handler.NewBoxerHandler(store.NewBoxerStore(testDB), nil, store.NewPersonaStore(testDB), testDB)
+	h := handler.NewBoxerHandler(store.NewBoxerStore(testDB), nil, store.NewPersonaStore(testDB), store.NewGoalStore(testDB), testDB, 0)
 	req := httptest.NewRequest(http.MethodGet, "/boxers/"+strconv.Itoa(firstID), nil)
 	w := httptest.NewRecorder()
 	h.GetBoxer(w, req)

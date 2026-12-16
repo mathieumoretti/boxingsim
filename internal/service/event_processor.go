@@ -34,12 +34,19 @@ type EventProcessor struct {
 	logger          logger.Logger
 
 	developmentSvc *DevelopmentService // MAT-183: periodic AI boxer growth/decline
+	goalSvc        *GoalService        // MAT-184: post-fight AI career-goal evaluation
 }
 
 // SetDevelopmentService injects the MAT-183 development service (optional:
 // development events are only reachable when a worker has wired it in).
 func (p *EventProcessor) SetDevelopmentService(s *DevelopmentService) {
 	p.developmentSvc = s
+}
+
+// SetGoalService injects the MAT-184 goal service (optional: post-fight goal
+// processing is a no-op when a worker has not wired it in).
+func (p *EventProcessor) SetGoalService(s *GoalService) {
+	p.goalSvc = s
 }
 
 // NewEventProcessor creates a new EventProcessor instance.
@@ -243,8 +250,6 @@ func (p *EventProcessor) processCompetition(ctx context.Context, event *model.Sc
 // processFightSimulate handles fight simulation events.
 // It extracts the fight_id from event data and delegates to FightService.SimulateFight.
 func (p *EventProcessor) processFightSimulate(ctx context.Context, event *model.ScheduledEvent) error {
-	_ = ctx // Reserved for future use (e.g., cancellation, timeouts)
-
 	p.logger.Info("Starting fight simulation", "event_id", event.ID, "boxer_id", event.BoxerID)
 
 	// Unmarshal fight event data
@@ -287,6 +292,22 @@ func (p *EventProcessor) processFightSimulate(ctx context.Context, event *model.
 	}
 	elapsed := time.Since(startTime)
 	p.logger.Info("Fight simulation completed", "fight_id", fightID, "elapsed_ms", elapsed.Milliseconds())
+
+	// MAT-184: evaluate the participants' AI career goals against the
+	// finished fight. Anchored to the event's game time; a failure propagates
+	// so the worker retries, and GoalService's decision-log guard makes the
+	// retry a no-op.
+	if p.goalSvc != nil {
+		if f, ferr := p.fightService.GetByID(fightID); ferr == nil && f != nil && f.Boxer1ID != nil && f.Boxer2ID != nil {
+			if err := p.goalSvc.OnFightCompleted(ctx, domain.BoxerID(*f.Boxer1ID), fightID, event.EventTime); err != nil {
+				return fmt.Errorf("goal processing for boxer %d: %w", *f.Boxer1ID, err)
+			}
+			if err := p.goalSvc.OnFightCompleted(ctx, domain.BoxerID(*f.Boxer2ID), fightID, event.EventTime); err != nil {
+				return fmt.Errorf("goal processing for boxer %d: %w", *f.Boxer2ID, err)
+			}
+		}
+	}
+
 	return nil
 }
 
