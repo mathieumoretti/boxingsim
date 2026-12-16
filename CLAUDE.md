@@ -109,6 +109,7 @@ A Go-based boxing simulation game with a REST API backend and React frontend. Pl
 - `POST /auth/register` / `POST /auth/login` — JWT auth
 - `GET /training-types` — available training types
 - `GET /world/time` — current game time
+- `GET /world/events` — world event feed (MAT-181); filters `boxer_id`/`type`/`importance_min`, `page`/`limit` pagination
 - `GET /consumables` — all consumable items
 
 ### Protected (JWT)
