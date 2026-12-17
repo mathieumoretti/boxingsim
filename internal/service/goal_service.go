@@ -14,6 +14,7 @@ import (
 	"github.com/mormm/boxing/internal/model"
 	"github.com/mormm/boxing/internal/platform/logger"
 	"github.com/mormm/boxing/internal/store"
+	"github.com/mormm/boxing/internal/world"
 )
 
 // errGoalsSkipped is an internal sentinel: the decision for this anchor is
@@ -36,6 +37,12 @@ type GoalService struct {
 	minActive     int
 	maxActive     int
 	logger        logger.Logger
+	worldEvents   *store.WorldEventStore // MAT-181: world event log (nil = recording disabled)
+}
+
+// SetWorldEvents enables world-event recording for goal achievements (MAT-181).
+func (s *GoalService) SetWorldEvents(wes *store.WorldEventStore) {
+	s.worldEvents = wes
 }
 
 // NewGoalService returns a GoalService. maxAge bounds goal freshness;
@@ -271,7 +278,31 @@ func (s *GoalService) OnFightCompleted(ctx context.Context, boxerID domain.Boxer
 			}
 		}
 		if len(selGoals) > 0 {
-			return s.insertSelection(ctx, tx, int(boxerID), active, resolved, selGoals, now)
+			if err := s.insertSelection(ctx, tx, int(boxerID), active, resolved, selGoals, now); err != nil {
+				return err
+			}
+		}
+		// MAT-181: each achieved goal becomes a world event in the same
+		// transaction (idempotent via the decision-log guard above).
+		if s.worldEvents != nil {
+			for _, t := range transitions {
+				if t.status != model.GoalAchieved {
+					continue
+				}
+				if _, werr := s.worldEvents.InsertTx(ctx, tx, world.Event{
+					Type:       world.EventGoalAchieved,
+					Importance: world.ImportanceMinor, // ADR-010 §7: goal table reserved, minor for now
+					ActorID:    int(boxerID),
+					FightID:    fightID,
+					Data: map[string]any{
+						"goal_type": string(t.goal.Type),
+						"note":      t.note,
+					},
+					OccurredAt: now,
+				}); werr != nil {
+					return werr
+				}
+			}
 		}
 		return nil
 	})

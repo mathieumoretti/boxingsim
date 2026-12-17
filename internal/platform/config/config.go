@@ -19,6 +19,7 @@ type Config struct {
 	Events      EventsConfig      `mapstructure:"events"`
 	Development DevelopmentConfig `mapstructure:"development"`
 	Goals       GoalsConfig       `mapstructure:"goals"`
+	WorldEvents WorldEventsConfig `mapstructure:"world_events"`
 }
 
 // DevelopmentConfig holds the AI boxer development engine settings (MAT-183).
@@ -32,6 +33,14 @@ type GoalsConfig struct {
 	MaxAgeDays int `mapstructure:"max_age_days"` // Max age of an active goal in game days (default: 30)
 	MaxActive  int `mapstructure:"max_active"`   // Max simultaneous active goals per boxer (default: 3)
 	MinActive  int `mapstructure:"min_active"`   // Min active goals; re-select below this (default: 1)
+}
+
+// WorldEventsConfig holds the world event importance rule table (MAT-181,
+// ADR-010 §7). Zero-valued fields fall back to these ADR defaults.
+type WorldEventsConfig struct {
+	UpsetMinRankGap  int `mapstructure:"upset_min_rank_gap"`  // Rank gap that makes an upset major (default: 3)
+	RankMovementTopN int `mapstructure:"rank_movement_top_n"` // Entering/leaving this band is a major rank movement (default: 10)
+	WorldTopN        int `mapstructure:"world_top_n"`         // Top-N band for world-level events (default: 3)
 }
 
 // DatabaseConfig holds PostgreSQL connection settings.
@@ -223,6 +232,17 @@ func applyDefaults(cfg *Config) {
 	}
 	if cfg.Goals.MinActive == 0 {
 		cfg.Goals.MinActive = 1 // Re-select when below 1 active goal
+	}
+
+	// World event importance rule table (MAT-181, ADR-010 §7)
+	if cfg.WorldEvents.UpsetMinRankGap == 0 {
+		cfg.WorldEvents.UpsetMinRankGap = 3
+	}
+	if cfg.WorldEvents.RankMovementTopN == 0 {
+		cfg.WorldEvents.RankMovementTopN = 10
+	}
+	if cfg.WorldEvents.WorldTopN == 0 {
+		cfg.WorldEvents.WorldTopN = 3
 	}
 }
 

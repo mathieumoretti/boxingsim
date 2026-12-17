@@ -45,3 +45,8 @@ goals:                        # AI career goals (MAT-184)
   max_age_days: 30            # Active goals expire after this many game days
   max_active: 3               # Max simultaneous active goals per boxer
   min_active: 1               # Re-select when active set drops below this
+
+world_events:                 # World event importance rule table (MAT-181, ADR-010 §7)
+  upset_min_rank_gap: 3       # A win by a boxer ranked 3+ places lower is a major upset
+  rank_movement_top_n: 10     # Entering/leaving the top 10 is a major rank movement
+  world_top_n: 3              # Top-3 rank-1 change / retirement is a world-level event

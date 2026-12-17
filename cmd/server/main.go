@@ -24,6 +24,7 @@ import (
 	"github.com/mormm/boxing/internal/platform/spa"
 	"github.com/mormm/boxing/internal/service"
 	"github.com/mormm/boxing/internal/store"
+	"github.com/mormm/boxing/internal/world"
 )
 
 func main() {
@@ -120,6 +121,7 @@ func main() {
 	var dashboardHandler *handler.DashboardHandler
 	var worldClockHandler *handler.WorldClockHandler
 	var consumableHandler *handler.ConsumableHandler
+	var worldEventHandler *handler.WorldEventsHandler
 
 	if dbConn != nil {
 		boxerHandler = handler.NewBoxerHandler(boxerStore, scheduledEventStore, store.NewPersonaStore(dbConn.DB), store.NewGoalStore(dbConn.DB), dbConn.DB, time.Duration(cfg.Goals.MaxAgeDays)*24*time.Hour)
@@ -139,6 +141,15 @@ func main() {
 		dashboardHandler = handler.NewDashboardHandler()
 		worldClockHandler = handler.NewWorldClockHandler(dbConn.DB)
 		consumableHandler = handler.NewConsumableHandler(boxerStore, consumableStore, recoveryService)
+		worldEventHandler = handler.NewWorldEventHandler(service.NewWorldEventService(
+			store.NewWorldEventStore(dbConn.DB),
+			world.ImportanceRules{
+				UpsetMinRankGap:  cfg.WorldEvents.UpsetMinRankGap,
+				RankMovementTopN: cfg.WorldEvents.RankMovementTopN,
+				WorldTopN:        cfg.WorldEvents.WorldTopN,
+			},
+			*logger,
+		))
 	}
 
 	// Setup router
@@ -216,6 +227,9 @@ func main() {
 
 	// World clock endpoint - public (game time is not user-specific)
 	router.HandleFunc("/world/time", worldClockHandler.GetCurrentGameTime).Methods("GET")
+
+	// World event feed - public (the shared world timeline, MAT-181)
+	router.HandleFunc("/world/events", worldEventHandler.List).Methods("GET")
 
 	// Training completion endpoint - protected with authentication middleware
 	protectedRouter.HandleFunc("/training/{id}/complete", trainingHandler.CompleteTraining).Methods("POST")

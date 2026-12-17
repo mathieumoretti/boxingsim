@@ -20,6 +20,7 @@ import (
 	"github.com/mormm/boxing/internal/platform/redis"
 	"github.com/mormm/boxing/internal/service"
 	"github.com/mormm/boxing/internal/store"
+	"github.com/mormm/boxing/internal/world"
 )
 
 func main() {
@@ -144,6 +145,18 @@ func main() {
 		return rankingsService.InvalidateRankingsCache(ctx)
 	})
 
+	// MAT-181: Record world events transactionally with each finished fight
+	worldEventStore := store.NewWorldEventStore(db.DB)
+	fightSvc.SetWorldEvents(
+		worldEventStore,
+		rankingsStore,
+		world.ImportanceRules{
+			UpsetMinRankGap:  cfg.WorldEvents.UpsetMinRankGap,
+			RankMovementTopN: cfg.WorldEvents.RankMovementTopN,
+			WorldTopN:        cfg.WorldEvents.WorldTopN,
+		},
+	)
+
 	// MAT-153: Wire up recovery scheduling callback for post-fight health damage
 	fightSvc.SetOnFightSimEnd(func(ctx context.Context, boxer1ID, boxer2ID int, boxer1HealthLost, boxer2HealthLost float64) error {
 		var errs []error
@@ -190,6 +203,7 @@ func main() {
 	eventProcessor := service.NewEventProcessor(eventStore, boxerStore, fightSvc, fatigueService, recoveryService, *lg) // MAT-154: Inject recovery service for health restoration
 	eventProcessor.SetDevelopmentService(developmentService)                                                            // MAT-183
 	eventProcessor.SetGoalService(goalService)                                                                          // MAT-184
+	goalService.SetWorldEvents(worldEventStore)                                                                         // MAT-181
 
 	// MAT-143: Initialize cleanup service for old failed events
 	cleanupService := service.NewEventCleanupService(eventStore, fightStore, cfg.Events.Cleanup, lg)
