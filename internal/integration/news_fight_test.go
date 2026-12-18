@@ -101,7 +101,7 @@ func TestNewsGeneratedAtFightEnd(t *testing.T) {
 	fightSvc := fight.NewFightService(store.NewFightStore(testDB), bs, cfg, boxer.NewBoxerService(bs), nil)
 	fightSvc.SetWorldEvents(store.NewWorldEventStore(testDB), store.NewRankingsStore(testDB), world.DefaultImportanceRules)
 	lg := logger.New("news_fight_test")
-	fightSvc.SetNewsEmitter(news.NewEmitter(store.NewNewsStore(testDB), *lg))
+	fightSvc.SetNewsEmitter(news.NewEmitter(store.NewNewsStore(testDB), *lg, world.DefaultImportanceRules))
 
 	// B first: B (boxer1) vs A (boxer2).
 	f, err := fightSvc.Schedule(boxerB, boxerA, time.Now().UTC().Add(time.Hour))

@@ -148,19 +148,20 @@ func main() {
 
 	// MAT-181: Record world events transactionally with each finished fight
 	worldEventStore := store.NewWorldEventStore(db.DB)
-	fightSvc.SetWorldEvents(
-		worldEventStore,
-		rankingsStore,
-		world.ImportanceRules{
-			UpsetMinRankGap:  cfg.WorldEvents.UpsetMinRankGap,
-			RankMovementTopN: cfg.WorldEvents.RankMovementTopN,
-			WorldTopN:        cfg.WorldEvents.WorldTopN,
-		},
-	)
+	// One rule table drives both importance classification (MAT-181) and the
+	// news headline band (MAT-192), so the two always agree (e.g. the "top N"
+	// band rendered in a headline matches the band that made the movement
+	// major).
+	eventRules := world.ImportanceRules{
+		UpsetMinRankGap:  cfg.WorldEvents.UpsetMinRankGap,
+		RankMovementTopN: cfg.WorldEvents.RankMovementTopN,
+		WorldTopN:        cfg.WorldEvents.WorldTopN,
+	}
+	fightSvc.SetWorldEvents(worldEventStore, rankingsStore, eventRules)
 
 	// MAT-192: Generate deterministic news rows transactionally with each
 	// high/medium-importance world event.
-	newsEmitter := news.NewEmitter(store.NewNewsStore(db.DB), *lg)
+	newsEmitter := news.NewEmitter(store.NewNewsStore(db.DB), *lg, eventRules)
 	fightSvc.SetNewsEmitter(newsEmitter)
 
 	// MAT-153: Wire up recovery scheduling callback for post-fight health damage

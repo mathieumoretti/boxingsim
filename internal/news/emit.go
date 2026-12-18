@@ -17,11 +17,18 @@ import (
 type Emitter struct {
 	store  *store.NewsStore
 	logger logger.Logger
+	// rules supplies the rank-movement band for headlines. It must match the
+	// rules the caller uses to classify event importance, so a "top N"
+	// headline band and the major/minor split always agree. Zero-valued fields
+	// fall back to the ADR defaults (world.DefaultImportanceRules).
+	rules world.ImportanceRules
 }
 
-// NewEmitter returns an Emitter bound to the given store and logger.
-func NewEmitter(ns *store.NewsStore, lg logger.Logger) *Emitter {
-	return &Emitter{store: ns, logger: lg}
+// NewEmitter returns an Emitter bound to the given store and logger. rules
+// must be the same rule table the caller classifies importance with; pass
+// world.ImportanceRules{} to render the ADR default bands.
+func NewEmitter(ns *store.NewsStore, lg logger.Logger, rules world.ImportanceRules) *Emitter {
+	return &Emitter{store: ns, logger: lg, rules: rules}
 }
 
 // EmitTx writes the news row for one world event in the caller's
@@ -70,7 +77,7 @@ func (em *Emitter) EmitTx(ctx context.Context, tx *sql.Tx, eventID int64, e worl
 		}
 	}
 
-	generated, ok := Generate(e, Context{Boxers: boxers, Rules: world.DefaultImportanceRules})
+	generated, ok := Generate(e, Context{Boxers: boxers, Rules: em.rules})
 	if !ok {
 		em.logger.Warn("news generation skipped", "event_id", eventID, "type", string(e.Type))
 		return nil

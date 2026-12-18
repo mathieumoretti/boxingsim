@@ -56,7 +56,7 @@ func TestEmitTx_MinorSkipped(t *testing.T) {
 		t.Fatalf("insert event: %v", err)
 	}
 
-	em := news.NewEmitter(ns, *logger.New("news_emit_test"))
+	em := news.NewEmitter(ns, *logger.New("news_emit_test"), world.ImportanceRules{})
 	tx, err := testDB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatalf("begin tx: %v", err)
@@ -99,7 +99,7 @@ func TestEmitTx_MajorPersisted(t *testing.T) {
 		t.Fatalf("insert event: %v", err)
 	}
 
-	em := news.NewEmitter(ns, *logger.New("news_emit_test"))
+	em := news.NewEmitter(ns, *logger.New("news_emit_test"), world.ImportanceRules{})
 	tx, err := testDB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatalf("begin tx: %v", err)
@@ -167,7 +167,7 @@ func TestEmitTx_MissingBoxerSkips(t *testing.T) {
 		t.Fatalf("delete boxers: %v", err)
 	}
 
-	em := news.NewEmitter(ns, *logger.New("news_emit_test"))
+	em := news.NewEmitter(ns, *logger.New("news_emit_test"), world.ImportanceRules{})
 	tx, err := testDB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatalf("begin tx: %v", err)
@@ -203,7 +203,7 @@ func TestEmitTx_Rollback(t *testing.T) {
 		OccurredAt: time.Now().UTC(),
 	}
 
-	em := news.NewEmitter(ns, *logger.New("news_emit_test"))
+	em := news.NewEmitter(ns, *logger.New("news_emit_test"), world.ImportanceRules{})
 	tx, err := testDB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatalf("begin tx: %v", err)
@@ -234,5 +234,51 @@ func TestEmitTx_Rollback(t *testing.T) {
 	}
 	if len(list) != 0 {
 		t.Errorf("news rows = %d, want 0 after rollback", len(list))
+	}
+}
+
+func TestEmitTx_RespectsConfiguredTopN(t *testing.T) {
+	weStore, ns, testDB, boxerA, _ := setupNewsEmitTest(t)
+	ctx := context.Background()
+
+	// A #6 -> #5 movement. Under the ADR default band (top 10) this is
+	// mid-pack and renders no news; under a configured top-5 band it is a
+	// top-5 entry and must render the "top 5" headline. This pins the emitter
+	// to the rules it was constructed with, not to world.DefaultImportanceRules.
+	event := world.Event{
+		Type:       world.EventRankMovement,
+		Importance: world.ImportanceMajor,
+		ActorID:    boxerA,
+		Data:       map[string]any{"pre_rank": 6, "post_rank": 5},
+		OccurredAt: time.Now().UTC(),
+	}
+	eventID, err := weStore.Insert(ctx, event)
+	if err != nil {
+		t.Fatalf("insert event: %v", err)
+	}
+
+	em := news.NewEmitter(ns, *logger.New("news_emit_test"), world.ImportanceRules{RankMovementTopN: 5})
+	tx, err := testDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	if err := em.EmitTx(ctx, tx, eventID, event); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("EmitTx: %v, want nil", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	list, err := ns.List(ctx, 10, 0)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("news rows = %d, want 1 (#6->#5 enters a configured top-5 band)", len(list))
+	}
+	want := "Emit Alpha climbs into the top 5 at #5"
+	if list[0].Headline != want {
+		t.Errorf("Headline = %q, want %q (band must come from the configured rules)", list[0].Headline, want)
 	}
 }
