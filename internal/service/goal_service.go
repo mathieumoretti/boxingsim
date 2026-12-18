@@ -12,6 +12,7 @@ import (
 	"github.com/mormm/boxing/internal/domain"
 	"github.com/mormm/boxing/internal/goals"
 	"github.com/mormm/boxing/internal/model"
+	"github.com/mormm/boxing/internal/news"
 	"github.com/mormm/boxing/internal/platform/logger"
 	"github.com/mormm/boxing/internal/store"
 	"github.com/mormm/boxing/internal/world"
@@ -38,12 +39,17 @@ type GoalService struct {
 	maxActive     int
 	logger        logger.Logger
 	worldEvents   *store.WorldEventStore // MAT-181: world event log (nil = recording disabled)
+	newsEmitter   *news.Emitter          // MAT-192: news generation (nil = disabled)
 }
 
 // SetWorldEvents enables world-event recording for goal achievements (MAT-181).
 func (s *GoalService) SetWorldEvents(wes *store.WorldEventStore) {
 	s.worldEvents = wes
 }
+
+// SetNewsEmitter enables news generation for goal achievements (MAT-192).
+// nil (or never called) = disabled.
+func (s *GoalService) SetNewsEmitter(em *news.Emitter) { s.newsEmitter = em }
 
 // NewGoalService returns a GoalService. maxAge bounds goal freshness;
 // minActive/maxActive bound the boxer's active goal set.
@@ -289,7 +295,7 @@ func (s *GoalService) OnFightCompleted(ctx context.Context, boxerID domain.Boxer
 				if t.status != model.GoalAchieved {
 					continue
 				}
-				if _, werr := s.worldEvents.InsertTx(ctx, tx, world.Event{
+				ev := world.Event{
 					Type:       world.EventGoalAchieved,
 					Importance: world.ImportanceMinor, // ADR-010 §7: goal table reserved, minor for now
 					ActorID:    int(boxerID),
@@ -299,8 +305,17 @@ func (s *GoalService) OnFightCompleted(ctx context.Context, boxerID domain.Boxer
 						"note":      t.note,
 					},
 					OccurredAt: now,
-				}); werr != nil {
+				}
+				id, werr := s.worldEvents.InsertTx(ctx, tx, ev)
+				if werr != nil {
 					return werr
+				}
+				// News is filtered by importance (minor → no-op today); kept
+				// here uniformly in case goal importance is raised (MAT-192).
+				if s.newsEmitter != nil {
+					if err := s.newsEmitter.EmitTx(ctx, tx, id, ev); err != nil {
+						return err
+					}
 				}
 			}
 		}
