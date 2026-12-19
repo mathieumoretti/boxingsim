@@ -1,8 +1,7 @@
 package seeding
 
 import (
-	"math/rand"
-	"time"
+	"github.com/mormm/boxing/internal/ai"
 )
 
 // NameGenerator provides realistic boxing name generation with ethnic diversity.
@@ -128,17 +127,17 @@ type BoxerName struct {
 }
 
 // GenerateBoxerName generates a random boxer name with optional nickname.
-func (g *NameGenerator) GenerateBoxerName(gender string, includeNickname bool) BoxerName {
-	firstName := g.firstNamesMale[randIntn(len(g.firstNamesMale))]
+func (g *NameGenerator) GenerateBoxerName(gender string, includeNickname bool, rng *ai.Rng) BoxerName {
+	firstName := g.firstNamesMale[rng.Intn(len(g.firstNamesMale))]
 	if gender == "female" {
-		firstName = g.firstNamesFemale[randIntn(len(g.firstNamesFemale))]
+		firstName = g.firstNamesFemale[rng.Intn(len(g.firstNamesFemale))]
 	}
 
-	lastName := g.lastNames[randIntn(len(g.lastNames))]
+	lastName := g.lastNames[rng.Intn(len(g.lastNames))]
 
 	var nickname *string
-	if includeNickname && randFloat64() < 0.7 { // 70% chance of nickname
-		nick := g.nicknames[randIntn(len(g.nicknames))]
+	if includeNickname && rng.Float64() < 0.7 { // 70% chance of nickname
+		nick := g.nicknames[rng.Intn(len(g.nicknames))]
 		nickname = &nick
 	}
 
@@ -158,19 +157,4 @@ func (g *NameGenerator) GenerateBoxerName(gender string, includeNickname bool) B
 		FullName:    fullName,
 		DisplayName: displayName,
 	}
-}
-
-// Helper functions for randomness (using package-level rand)
-var globalRand *rand.Rand
-
-func init() {
-	globalRand = rand.New(rand.NewSource(time.Now().UnixNano()))
-}
-
-func randIntn(n int) int {
-	return globalRand.Intn(n)
-}
-
-func randFloat64() float64 {
-	return globalRand.Float64()
 }

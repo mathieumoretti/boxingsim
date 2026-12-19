@@ -2,6 +2,8 @@ package seeding
 
 import (
 	"math"
+
+	"github.com/mormm/boxing/internal/ai"
 )
 
 // FighterArchetype defines a fighting style with stat distribution templates.
@@ -162,14 +164,14 @@ func pickArchetype(r float64) FighterArchetype {
 }
 
 // RandomArchetype returns a random archetype with the weighted distribution.
-func RandomArchetype() FighterArchetype { return pickArchetype(randFloat64()) }
+func RandomArchetype(rng *ai.Rng) FighterArchetype { return pickArchetype(rng.Float64()) }
 
 // ValidArchetype reports whether name is in the closed archetype vocabulary.
 func ValidArchetype(name string) bool { return GetArchetypeByName(name) != nil }
 
 // CalculateStat calculates a stat value based on level, archetype, and base ranges.
 // Level 1 boxers start at 20-40 range, max level (50) capped at 80-95.
-func CalculateStat(level int, templateRange [2]float64, baseMin float64, baseMax float64) float64 {
+func CalculateStat(level int, templateRange [2]float64, baseMin float64, baseMax float64, rng *ai.Rng) float64 {
 	if level < 1 {
 		level = 1
 	}
@@ -184,7 +186,7 @@ func CalculateStat(level int, templateRange [2]float64, baseMin float64, baseMax
 
 	// Apply archetype multiplier
 	multiplierRange := templateRange[1] - templateRange[0]
-	multiplier := templateRange[0] + randFloat64()*multiplierRange
+	multiplier := templateRange[0] + rng.Float64()*multiplierRange
 
 	// Calculate final stat within the level range, modified by archetype
 	statMin := levelMin * 0.85 // Allow slight deviation below expected min
@@ -192,62 +194,62 @@ func CalculateStat(level int, templateRange [2]float64, baseMin float64, baseMax
 
 	// Add variance for more natural feel
 	varianceRange := statMax - statMin
-	baseStat := statMin + randFloat64()*varianceRange
+	baseStat := statMin + rng.Float64()*varianceRange
 
 	// Apply archetype bonus/penalty
 	finalStat := baseStat * multiplier
 
 	// Clamp to reasonable bounds (5-98 range, never 100 for AI)
 	if finalStat < 5 {
-		finalStat = 5 + randFloat64()*3 // Minimum viable stat
+		finalStat = 5 + rng.Float64()*3 // Minimum viable stat
 	}
 	if finalStat > 98 {
-		finalStat = 95 + randFloat64()*3 // Maximum AI stat (never perfect 100)
+		finalStat = 95 + rng.Float64()*3 // Maximum AI stat (never perfect 100)
 	}
 
 	return roundToOneDecimal(finalStat)
 }
 
 // CalculateHealth calculates health based on level and archetype.
-func CalculateHealth(level int, templateRange [2]float64) float64 {
+func CalculateHealth(level int, templateRange [2]float64, rng *ai.Rng) float64 {
 	// Health scales with level: L1 base = 50, L50 base = ~300
 	// With multiplier range [0.9, 1.1]: L1 ≈ 45-55, L50 ≈ 270-330
 	baseHealth := 50.0 + float64(level)*4.5
 
 	multiplierRange := templateRange[1] - templateRange[0]
-	multiplier := templateRange[0] + randFloat64()*multiplierRange
+	multiplier := templateRange[0] + rng.Float64()*multiplierRange
 
 	health := baseHealth * multiplier
 
 	// Clamp health (30-260 reasonable range)
 	if health < 30 {
-		health = 30 + randFloat64()*10
+		health = 30 + rng.Float64()*10
 	}
 	if health > 260 {
-		health = 250 + randFloat64()*10
+		health = 250 + rng.Float64()*10
 	}
 
 	return roundToOneDecimal(health)
 }
 
 // CalculateEnergy calculates energy/stamina based on level and archetype.
-func CalculateEnergy(level int, templateRange [2]float64) float64 {
+func CalculateEnergy(level int, templateRange [2]float64, rng *ai.Rng) float64 {
 	// Energy scales with level - endurance increases
 	baseEnergy := 40.0 + float64(level)*1.2 // L1=41, L50=100 base
 	maxEnergy := baseEnergy * 1.3
 
 	multiplierRange := templateRange[1] - templateRange[0]
-	multiplier := templateRange[0] + randFloat64()*multiplierRange
+	multiplier := templateRange[0] + rng.Float64()*multiplierRange
 
-	energy := baseEnergy + randFloat64()*(maxEnergy-baseEnergy)
+	energy := baseEnergy + rng.Float64()*(maxEnergy-baseEnergy)
 	energy = energy * multiplier
 
 	// Clamp energy (25-150 reasonable range)
 	if energy < 25 {
-		energy = 25 + randFloat64()*8
+		energy = 25 + rng.Float64()*8
 	}
 	if energy > 150 {
-		energy = 140 + randFloat64()*10
+		energy = 140 + rng.Float64()*10
 	}
 
 	return roundToOneDecimal(energy)

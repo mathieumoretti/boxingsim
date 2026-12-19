@@ -3,6 +3,7 @@ package seeding
 import (
 	"fmt"
 
+	"github.com/mormm/boxing/internal/ai"
 	"github.com/mormm/boxing/internal/model"
 )
 
@@ -33,32 +34,36 @@ type AIBoxer struct {
 }
 
 // GenerateAIBoxer creates a single AI boxer with all attributes.
-func (g *PopulationGenerator) GenerateAIBoxer(userID int) AIBoxer {
+func (g *PopulationGenerator) GenerateAIBoxer(userID int, worldSeed int64, index int) AIBoxer {
+	// Per-boxer RNG: every core draw below is a pure function of (worldSeed, index),
+	// so boxer i never depends on boxer i-1 and no shared RNG state exists.
+	rng := ai.NewRng(populationSeed(worldSeed, index))
+
 	// Determine gender (mostly male for traditional boxing feel, but include females)
 	var gender string
-	if randFloat64() < 0.15 { // 15% female boxers
+	if rng.Float64() < 0.15 { // 15% female boxers
 		gender = "female"
 	} else {
 		gender = "male"
 	}
 
 	// Generate name with nickname (70% include nickname)
-	name := g.nameGenerator.GenerateBoxerName(gender, true)
+	name := g.nameGenerator.GenerateBoxerName(gender, true, rng)
 
 	// Select archetype
-	archetype := RandomArchetype()
+	archetype := RandomArchetype(rng)
 
 	// Generate level (pyramid distribution)
-	level := GenerateRandomLevel()
+	level := GenerateRandomLevel(rng)
 
 	// Generate stats based on level and archetype
-	stats := GenerateBoxerStats(level, archetype)
+	stats := GenerateBoxerStats(level, archetype, rng)
 
 	// Generate career record
-	career := GenerateCareerRecord(level, archetype, stats)
+	career := GenerateCareerRecord(level, archetype, stats, rng)
 
 	// Generate map position
-	posX, posY := GenerateMapPosition()
+	posX, posY := GenerateMapPosition(rng)
 
 	g.totalGenerated++
 
@@ -75,10 +80,10 @@ func (g *PopulationGenerator) GenerateAIBoxer(userID int) AIBoxer {
 }
 
 // GenerateAIPopulation creates a batch of AI boxers.
-func (g *PopulationGenerator) GenerateAIPopulation(count int, userID int) []AIBoxer {
+func (g *PopulationGenerator) GenerateAIPopulation(count int, userID int, worldSeed int64) []AIBoxer {
 	boxers := make([]AIBoxer, count)
 	for i := range boxers {
-		boxers[i] = g.GenerateAIBoxer(userID)
+		boxers[i] = g.GenerateAIBoxer(userID, worldSeed, i)
 	}
 	return boxers
 }
@@ -101,7 +106,7 @@ func (b AIBoxer) ToBoxerCreate() *model.BoxerCreate {
 // PrintSummary prints a human-readable summary of an AI boxer.
 func (b AIBoxer) PrintSummary() {
 	fmt.Printf("  %-35s (%s)\n", b.Name.DisplayName, b.Archetype.Name)
-	fmt.Printf("    Level: %d | XP: %.0f\n", b.Level, GenerateExperience(b.Level))
+	fmt.Printf("    Level: %d\n", b.Level)
 	fmt.Printf("    Stats: STR %.1f | DEF %.1f | AGI %.1f | HP %.0f | EN %.0f\n",
 		b.Stats.Strength, b.Stats.Defense, b.Stats.Agility, b.Stats.Health, b.Stats.Energy)
 	fmt.Printf("    Record: %dW-%dL-%dD (%d KO)\n", b.Career.Wins, b.Career.Losses, b.Career.Draws, b.Career.KOs)
@@ -110,9 +115,9 @@ func (b AIBoxer) PrintSummary() {
 
 // GenerateBoxersForSeeding generates the complete set of boxer creation requests.
 // This is the main entry point for the seeding system.
-func GenerateBoxersForSeeding(count int, userID int) ([]*model.BoxerCreate, error) {
+func GenerateBoxersForSeeding(count int, userID int, worldSeed int64) ([]*model.BoxerCreate, error) {
 	generator := NewPopulationGenerator()
-	boxers := generator.GenerateAIPopulation(count, userID)
+	boxers := generator.GenerateAIPopulation(count, userID, worldSeed)
 
 	creationRequests := make([]*model.BoxerCreate, count)
 	for i, boxer := range boxers {

@@ -318,7 +318,7 @@ func seedAIPopulationWithCount(db *sql.DB, authService *auth.AuthService, count 
 	// Use the population generator (MAT-180): same boxer data and RNG stream
 	// as before, but AIBoxer keeps level/career accessible (MAT-185) and the
 	// loop builds the BoxerCreate per boxer via ToBoxerCreate.
-	aiBoxers := seeding.NewPopulationGenerator().GenerateAIPopulation(count, adminUser.ID)
+	aiBoxers := seeding.NewPopulationGenerator().GenerateAIPopulation(count, adminUser.ID, worldSeed)
 
 	// Create each boxer in the database
 	successCount := 0

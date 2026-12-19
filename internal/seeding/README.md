@@ -12,10 +12,20 @@ Generates realistic boxer names with ethnic diversity:
 - 100+ fighting nicknames ("Iron", "The Beast", "Money", etc.)
 
 ```go
+import (
+    "github.com/mormm/boxing/internal/ai"
+    "github.com/mormm/boxing/internal/seeding"
+)
+
 generator := seeding.NewNameGenerator()
-name := generator.GenerateBoxerName("male", true)
+rng := ai.NewRng(1)
+name := generator.GenerateBoxerName("male", true, rng)
 // Output: Marcus 'Iron' Jackson
 ```
+
+> **Determinism (MAT-185):** all core draws are driven by a seeded `ai.Rng`
+> rather than a package-global RNG. Pass an `ai.NewRng(seed)` and the same seed
+> always reproduces the same name/stats/career.
 
 ### Fighter Archetypes (`archetypes.go`)
 Ten distinct fighting styles with unique stat distributions:
@@ -44,7 +54,7 @@ Realistic stat distributions based on level and archetype:
 Main orchestrator for bulk AI boxer generation:
 
 ```go
-boxers, err := seeding.GenerateBoxersForSeeding(100, userID)
+boxers, err := seeding.GenerateBoxersForSeeding(100, userID, worldSeed)
 ```
 
 ## Usage
@@ -71,23 +81,25 @@ go run cmd/seed/main.go population --count=200
 package main
 
 import (
+    "fmt"
+
     "github.com/mormm/boxing/internal/seeding"
 )
 
 func main() {
-    // Generate a single AI boxer
+    // Generate a single AI boxer (deterministic for a given worldSeed, MAT-185)
     generator := seeding.NewPopulationGenerator()
-    boxer := generator.GenerateAIBoxer(1) // userID = 1
-    
+    boxer := generator.GenerateAIBoxer(1, 42, 0) // userID=1, worldSeed=42, index=0
+
     // Access generated data
     fmt.Println(boxer.Name.FullName)        // "Marcus 'Iron' Jackson"
     fmt.Println(boxer.Archetype.Name)       // "Brawler"
     fmt.Println(boxer.Stats.Strength)       // 45.2
     fmt.Println(boxer.Career.Wins)          // 12
-    
-    // Generate bulk population
-    boxers := generator.GenerateAIPopulation(100, 1)
-    
+
+    // Generate bulk population (same worldSeed → same population)
+    boxers := generator.GenerateAIPopulation(100, 1, 42)
+
     // Convert to model for database insertion
     createReq := boxer.ToBoxerCreate()
 }
