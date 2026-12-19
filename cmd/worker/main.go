@@ -14,6 +14,7 @@ import (
 	"github.com/mormm/boxing/internal/domain"
 	"github.com/mormm/boxing/internal/fight"
 	"github.com/mormm/boxing/internal/model"
+	"github.com/mormm/boxing/internal/news"
 	"github.com/mormm/boxing/internal/platform/config"
 	"github.com/mormm/boxing/internal/platform/database"
 	"github.com/mormm/boxing/internal/platform/logger"
@@ -147,15 +148,21 @@ func main() {
 
 	// MAT-181: Record world events transactionally with each finished fight
 	worldEventStore := store.NewWorldEventStore(db.DB)
-	fightSvc.SetWorldEvents(
-		worldEventStore,
-		rankingsStore,
-		world.ImportanceRules{
-			UpsetMinRankGap:  cfg.WorldEvents.UpsetMinRankGap,
-			RankMovementTopN: cfg.WorldEvents.RankMovementTopN,
-			WorldTopN:        cfg.WorldEvents.WorldTopN,
-		},
-	)
+	// One rule table drives both importance classification (MAT-181) and the
+	// news headline band (MAT-192), so the two always agree (e.g. the "top N"
+	// band rendered in a headline matches the band that made the movement
+	// major).
+	eventRules := world.ImportanceRules{
+		UpsetMinRankGap:  cfg.WorldEvents.UpsetMinRankGap,
+		RankMovementTopN: cfg.WorldEvents.RankMovementTopN,
+		WorldTopN:        cfg.WorldEvents.WorldTopN,
+	}
+	fightSvc.SetWorldEvents(worldEventStore, rankingsStore, eventRules)
+
+	// MAT-192: Generate deterministic news rows transactionally with each
+	// high/medium-importance world event.
+	newsEmitter := news.NewEmitter(store.NewNewsStore(db.DB), *lg, eventRules)
+	fightSvc.SetNewsEmitter(newsEmitter)
 
 	// MAT-153: Wire up recovery scheduling callback for post-fight health damage
 	fightSvc.SetOnFightSimEnd(func(ctx context.Context, boxer1ID, boxer2ID int, boxer1HealthLost, boxer2HealthLost float64) error {
@@ -204,6 +211,7 @@ func main() {
 	eventProcessor.SetDevelopmentService(developmentService)                                                            // MAT-183
 	eventProcessor.SetGoalService(goalService)                                                                          // MAT-184
 	goalService.SetWorldEvents(worldEventStore)                                                                         // MAT-181
+	goalService.SetNewsEmitter(newsEmitter)                                                                             // MAT-192
 
 	// MAT-143: Initialize cleanup service for old failed events
 	cleanupService := service.NewEventCleanupService(eventStore, fightStore, cfg.Events.Cleanup, lg)

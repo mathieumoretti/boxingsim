@@ -12,6 +12,7 @@ import (
 	"github.com/mormm/boxing/internal/boxer"
 	"github.com/mormm/boxing/internal/domain"
 	"github.com/mormm/boxing/internal/model"
+	"github.com/mormm/boxing/internal/news"
 	"github.com/mormm/boxing/internal/platform/config"
 	"github.com/mormm/boxing/internal/platform/logger"
 	"github.com/mormm/boxing/internal/store"
@@ -46,6 +47,7 @@ type FightService struct {
 	worldEvents   *store.WorldEventStore                                                                              // MAT-181: world event log (nil = recording disabled)
 	rankings      *store.RankingsStore                                                                                // MAT-181: power-score rank snapshots
 	eventRules    world.ImportanceRules                                                                               // MAT-181: ADR §7 importance rule table
+	newsEmitter   *news.Emitter                                                                                       // MAT-192: news generation at fight end (nil = disabled)
 }
 
 func NewFightService(fightStore *store.FightStore, boxerStore *store.BoxerStore, cfg *config.Config, boxerSvc *boxer.BoxerService, eventStore *store.ScheduledEventStore) *FightService {
@@ -78,6 +80,10 @@ func (s *FightService) SetWorldEvents(worldEvents *store.WorldEventStore, rankin
 	s.rankings = rankings
 	s.eventRules = rules
 }
+
+// SetNewsEmitter enables news generation at fight end (MAT-192).
+// nil (or never called) = disabled.
+func (s *FightService) SetNewsEmitter(em *news.Emitter) { s.newsEmitter = em }
 
 func (s *FightService) Schedule(boxer1ID, boxer2ID int, scheduledTime time.Time) (*Fight, error) {
 	ctx := context.Background()
@@ -641,7 +647,7 @@ func (s *FightService) recordFightWorldEvents(
 
 	insert := func(t world.EventType, in any, actor, target int, data map[string]any) error {
 		importance := world.Classify(s.eventRules, t, in)
-		if _, err := s.worldEvents.InsertTx(ctx, tx, world.Event{
+		ev := world.Event{
 			Type:       t,
 			Importance: importance,
 			ActorID:    actor,
@@ -649,8 +655,15 @@ func (s *FightService) recordFightWorldEvents(
 			FightID:    fight.ID,
 			Data:       data,
 			OccurredAt: occurredAt,
-		}); err != nil {
+		}
+		id, err := s.worldEvents.InsertTx(ctx, tx, ev)
+		if err != nil {
 			return err
+		}
+		if s.newsEmitter != nil {
+			if err := s.newsEmitter.EmitTx(ctx, tx, id, ev); err != nil {
+				return err
+			}
 		}
 		s.logger.Info("World event recorded at fight end",
 			"type", string(t), "importance", int(importance), "fight_id", fight.ID, "actor", actor)
