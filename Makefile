@@ -23,8 +23,8 @@ help:
 	@echo "make migrate   - Run database migrations"
 	@echo "make seed-ref  - Seed reference data (championship boxers)"
 	@echo "make seed-dev  - Seed development data (sample users + boxers)"
-	@echo "make seed-pop  - Generate AI boxer population (use --count=N for custom count, default 100)"
-	@echo "make world     - Generate complete world"
+	@echo "make seed-pop  - Generate AI boxer population (COUNT=, SEED=; defaults COUNT=100 SEED=1)"
+	@echo "make world     - Generate complete world (WORLD_COUNT=, SEED=; defaults WORLD_COUNT=500 SEED=1)"
 	@echo "make reset-dev - Reset and reseed for development"
 	@echo "make test-db   - Verify isolated test database connectivity"
 	@echo "make test-db-clean - Remove orphaned test databases"
@@ -86,16 +86,19 @@ seed-ref:
 seed-dev:
 	go run cmd/seed/main.go development
 
+WORLD_COUNT ?= 500
+SEED ?= 1
 world:
-	go run cmd/seed/main.go world
+	@echo "Generating complete world (count: $(WORLD_COUNT), seed: $(SEED))..."
+	go run cmd/seed/main.go population --count=$(WORLD_COUNT) --seed=$(SEED)
 
 # seed-pop: Generate AI boxer population (MAT-101)
-# Usage: make seed-pop COUNT=50  # Generates 50 AI boxers
-#        make seed-pop          # Generates default 100 AI boxers
+# Usage: make seed-pop COUNT=50 SEED=7  # Generates 50 AI boxers from seed 7
+#        make seed-pop                  # Generates default 100 AI boxers from seed 1
 COUNT ?= 100
 seed-pop:
-	@echo "Generating AI boxer population (count: $(COUNT))..."
-	go run cmd/seed/main.go population --count=$(COUNT)
+	@echo "Generating AI boxer population (count: $(COUNT), seed: $(SEED))..."
+	go run cmd/seed/main.go population --count=$(COUNT) --seed=$(SEED)
 
 reset-dev: migrate seed-ref seed-dev
 
