@@ -9,6 +9,7 @@ import (
 	"github.com/mormm/boxing/internal/db"
 	"github.com/mormm/boxing/internal/platform/config"
 	"github.com/mormm/boxing/internal/platform/database"
+	"github.com/mormm/boxing/internal/seeding"
 )
 
 func main() {
@@ -22,7 +23,7 @@ func main() {
 	// Get mode from command line argument or default to "reference"
 	mode := getSeedModeFromArgs(os.Args[1:])
 	if !isValidMode(mode) {
-		validModesMsg := map[string]bool{"reference": true, "development": true}
+		validModesMsg := map[string]bool{"reference": true, "development": true, "population": true}
 		fmt.Println("Invalid mode:", mode+", using 'reference' as default")
 		fmt.Printf("\nValid modes: ")
 		for m := range validModesMsg {
@@ -34,6 +35,9 @@ func main() {
 
 	// Get count for population mode (only used for population seeding)
 	count := getPopulationCountFromArgs(os.Args[1:])
+
+	// Get the world seed for population mode (reproducible worlds, MAT-185)
+	seed := getWorldSeedFromArgs(os.Args[1:])
 
 	// Initialize database connection
 	pgDB, err := database.NewPostgresDB(cfg)
@@ -54,11 +58,37 @@ func main() {
 	fmt.Println("Connected to database successfully")
 
 	// Seed the database with mode parameter
-	if err := db.SeedDatabase(pgDB.DB, mode, count); err != nil {
+	if err := db.SeedDatabaseWithSeed(pgDB.DB, mode, count, seed); err != nil {
 		log.Fatalf("Failed to seed database: %v", err)
 	}
 
 	fmt.Println("Database seeding completed successfully!")
+}
+
+// getWorldSeedFromArgs extracts the --seed parameter from arguments.
+// Supports both "--seed N" and "--seed=N" formats. An absent flag, a
+// non-numeric value, or an out-of-range value all degrade to
+// seeding.DefaultWorldSeed; a parse of 0 is a valid, explicit seed.
+func getWorldSeedFromArgs(args []string) int64 {
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--seed" && i+1 < len(args) {
+			// Format: --seed N
+			seed, err := strconv.ParseInt(args[i+1], 10, 64)
+			if err != nil {
+				return seeding.DefaultWorldSeed
+			}
+			return seed
+		}
+		// Handle format: --seed=N
+		if len(args[i]) > 7 && args[i][:7] == "--seed=" {
+			seed, err := strconv.ParseInt(args[i][7:], 10, 64)
+			if err != nil {
+				return seeding.DefaultWorldSeed
+			}
+			return seed
+		}
+	}
+	return seeding.DefaultWorldSeed
 }
 
 // getSeedModeFromArgs extracts the mode from command line arguments.

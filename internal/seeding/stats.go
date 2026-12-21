@@ -1,5 +1,9 @@
 package seeding
 
+import (
+	"github.com/mormm/boxing/internal/ai"
+)
+
 // BoxerStats represents the generated stats for a boxer.
 type BoxerStats struct {
 	Strength float64 // Physical power and knockout ability
@@ -11,8 +15,8 @@ type BoxerStats struct {
 
 // LevelDistribution determines the probability weight for each level tier.
 // More low-level boxers, fewer high-level ones (pyramid distribution).
-func getLevelTier() int {
-	randVal := randFloat64()
+func getLevelTier(rng *ai.Rng) int {
+	randVal := rng.Float64()
 
 	if randVal < 0.50 {
 		return 1 // Levels 1-10: 50% of population
@@ -28,20 +32,20 @@ func getLevelTier() int {
 }
 
 // GenerateRandomLevel generates a level based on pyramid distribution.
-func GenerateRandomLevel() int {
-	tier := getLevelTier()
+func GenerateRandomLevel(rng *ai.Rng) int {
+	tier := getLevelTier(rng)
 
 	switch tier {
 	case 1:
-		return 1 + randIntn(10) // Levels 1-10
+		return 1 + rng.Intn(10) // Levels 1-10
 	case 2:
-		return 11 + randIntn(10) // Levels 11-20
+		return 11 + rng.Intn(10) // Levels 11-20
 	case 3:
-		return 21 + randIntn(10) // Levels 21-30
+		return 21 + rng.Intn(10) // Levels 21-30
 	case 4:
-		return 31 + randIntn(10) // Levels 31-40
+		return 31 + rng.Intn(10) // Levels 31-40
 	default:
-		return 41 + randIntn(10) // Levels 41-50
+		return 41 + rng.Intn(10) // Levels 41-50
 	}
 }
 
@@ -66,7 +70,7 @@ func GetLevelProbability(level int) float64 {
 }
 
 // GenerateBoxerStats creates realistic stats based on level and archetype.
-func GenerateBoxerStats(level int, archetype FighterArchetype) BoxerStats {
+func GenerateBoxerStats(level int, archetype FighterArchetype, rng *ai.Rng) BoxerStats {
 	template := archetype.StatDistribution
 
 	// Stat base ranges for minimum level (L1): 20-40 range
@@ -79,11 +83,11 @@ func GenerateBoxerStats(level int, archetype FighterArchetype) BoxerStats {
 		baseAgilityMax  = 40.0
 	)
 
-	strength := CalculateStat(level, template.StrengthRange, baseStrengthMin, baseStrengthMax)
-	defense := CalculateStat(level, template.DefenseRange, baseDefenseMin, baseDefenseMax)
-	agility := CalculateStat(level, template.AgilityRange, baseAgilityMin, baseAgilityMax)
-	health := CalculateHealth(level, template.HealthRange)
-	energy := CalculateEnergy(level, template.EnergyRange)
+	strength := CalculateStat(level, template.StrengthRange, baseStrengthMin, baseStrengthMax, rng)
+	defense := CalculateStat(level, template.DefenseRange, baseDefenseMin, baseDefenseMax, rng)
+	agility := CalculateStat(level, template.AgilityRange, baseAgilityMin, baseAgilityMax, rng)
+	health := CalculateHealth(level, template.HealthRange, rng)
+	energy := CalculateEnergy(level, template.EnergyRange, rng)
 
 	return BoxerStats{
 		Strength: strength,
@@ -96,7 +100,7 @@ func GenerateBoxerStats(level int, archetype FighterArchetype) BoxerStats {
 
 // GenerateExperience calculates experience points based on level.
 // Level 1 = 0 XP, each level requires more XP.
-func GenerateExperience(level int) float64 {
+func GenerateExperience(level int, rng *ai.Rng) float64 {
 	if level <= 1 {
 		return 0
 	}
@@ -108,14 +112,14 @@ func GenerateExperience(level int) float64 {
 
 	xp := baseXP * float64(level-1) * multiplier
 	// Add some variance (±5%)
-	variance := randFloat64()*0.1 - 0.05
+	variance := rng.Float64()*0.1 - 0.05
 	xp = xp * (1 + variance)
 
 	return roundToOneDecimal(xp)
 }
 
 // GenerateCareerRecord creates wins/losses/draws/knockouts based on level and archetype.
-func GenerateCareerRecord(level int, archetype FighterArchetype, stats BoxerStats) CareerRecord {
+func GenerateCareerRecord(level int, archetype FighterArchetype, stats BoxerStats, rng *ai.Rng) CareerRecord {
 	if level <= 2 {
 		// New boxers have no record yet
 		return CareerRecord{
@@ -128,7 +132,7 @@ func GenerateCareerRecord(level int, archetype FighterArchetype, stats BoxerStat
 
 	// Number of fights roughly correlates with level
 	// L3 boxer might have 1-5 fights, L50 boxer might have 80-150+ fights
-	baseFights := (level - 2) * randIntn(4+2) // Multiply by 2-4 for variance
+	baseFights := (level - 2) * rng.Intn(4+2) // Multiply by 2-4 for variance
 	if baseFights < 1 {
 		baseFights = 1
 	}
@@ -160,7 +164,7 @@ func GenerateCareerRecord(level int, archetype FighterArchetype, stats BoxerStat
 
 	// Calculate wins with variance
 	wins := int(float64(baseFights) * baseWinRate)
-	draws := randIntn(baseFights/10 + 1) // Rare draws
+	draws := rng.Intn(baseFights/10 + 1) // Rare draws
 	losses := baseFights - wins - draws
 
 	if losses < 0 {
@@ -206,7 +210,7 @@ type CareerRecord struct {
 
 // GenerateMapPosition creates a valid map position within bounds.
 // Map bounds: X: 0-100, Y: 0-73.33 (based on boxing gym image dimensions)
-func GenerateMapPosition() (float64, float64) {
+func GenerateMapPosition(rng *ai.Rng) (float64, float64) {
 	// Safe bounds with margin from edges
 	const (
 		minX = 2.0
@@ -215,8 +219,8 @@ func GenerateMapPosition() (float64, float64) {
 		maxY = 71.33
 	)
 
-	x := minX + randFloat64()*(maxX-minX)
-	y := minY + randFloat64()*(maxY-minY)
+	x := minX + rng.Float64()*(maxX-minX)
+	y := minY + rng.Float64()*(maxY-minY)
 
 	return roundToOneDecimal(x), roundToOneDecimal(y)
 }

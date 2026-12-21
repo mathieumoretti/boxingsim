@@ -2,6 +2,8 @@ package seeding
 
 import (
 	"testing"
+
+	"github.com/mormm/boxing/internal/ai"
 )
 
 func TestArchetypes(t *testing.T) {
@@ -65,9 +67,10 @@ func TestRandomArchetype(t *testing.T) {
 	// Generate 1000 archetypes and verify distribution
 	// (large sample keeps the statistical assertions stable across CI runs)
 	counts := make(map[string]int)
+	rng := ai.NewRng(1)
 
 	for i := 0; i < 1000; i++ {
-		arch := RandomArchetype()
+		arch := RandomArchetype(rng)
 		counts[arch.Name]++
 	}
 

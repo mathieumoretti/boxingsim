@@ -45,3 +45,10 @@ func personaSeed(worldSeed int64, boxerID int) int64 {
 	z = (z ^ (z >> 27)) * 0x94D049BB133111EB
 	return int64(z ^ (z >> 31))
 }
+
+// populationSeed derives the core-generation stream (MAT-185), keyed by batch
+// index. Same SplitMix64 base as persona/age/goals, a distinct offset so core
+// draws never share randomness with those streams.
+func populationSeed(worldSeed int64, index int) int64 {
+	return int64(uint64(personaSeed(worldSeed, index)) ^ 0x2545F4914F6CDD1D)
+}

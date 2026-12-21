@@ -2,6 +2,8 @@ package seeding
 
 import (
 	"testing"
+
+	"github.com/mormm/boxing/internal/ai"
 )
 
 func TestGetLevelProbability(t *testing.T) {
@@ -47,9 +49,10 @@ func TestGetLevelProbability(t *testing.T) {
 func TestGenerateRandomLevel(t *testing.T) {
 	// Generate 1000 levels and verify distribution
 	levelCounts := make(map[int]int)
+	rng := ai.NewRng(1)
 
 	for i := 0; i < 1000; i++ {
-		level := GenerateRandomLevel()
+		level := GenerateRandomLevel(rng)
 		if level < 1 || level > 50 {
 			t.Errorf("Generated invalid level: %d", level)
 		}
@@ -87,15 +90,16 @@ func TestCalculateStat(t *testing.T) {
 	template := StatTemplate{
 		StrengthRange: [2]float64{0.9, 1.1}, // Balanced range
 	}
+	rng := ai.NewRng(1)
 
 	// Test level 1 (minimum)
-	stat1 := CalculateStat(1, template.StrengthRange, 20, 40)
+	stat1 := CalculateStat(1, template.StrengthRange, 20, 40, rng)
 	if stat1 < 10 || stat1 > 60 {
 		t.Errorf("Level 1 stat out of expected range: %f", stat1)
 	}
 
 	// Test level 50 (maximum)
-	stat50 := CalculateStat(50, template.StrengthRange, 20, 40)
+	stat50 := CalculateStat(50, template.StrengthRange, 20, 40, rng)
 	if stat50 < 30 || stat50 > 100 {
 		t.Errorf("Level 50 stat out of expected range: %f", stat50)
 	}
@@ -104,8 +108,8 @@ func TestCalculateStat(t *testing.T) {
 	totalLow := 0.0
 	totalHigh := 0.0
 	for i := 0; i < 100; i++ {
-		totalLow += CalculateStat(1, template.StrengthRange, 20, 40)
-		totalHigh += CalculateStat(50, template.StrengthRange, 20, 40)
+		totalLow += CalculateStat(1, template.StrengthRange, 20, 40, rng)
+		totalHigh += CalculateStat(50, template.StrengthRange, 20, 40, rng)
 	}
 
 	avgLow := totalLow / 100
@@ -120,10 +124,11 @@ func TestCalculateHealth(t *testing.T) {
 	template := StatTemplate{
 		HealthRange: [2]float64{0.9, 1.1},
 	}
+	rng := ai.NewRng(1)
 
 	// Health should scale with level
-	health1 := CalculateHealth(1, template.HealthRange)
-	health50 := CalculateHealth(50, template.HealthRange)
+	health1 := CalculateHealth(1, template.HealthRange, rng)
+	health50 := CalculateHealth(50, template.HealthRange, rng)
 
 	if health1 < 30 || health1 > 80 {
 		t.Errorf("Level 1 health out of expected range: %f", health1)
@@ -137,8 +142,8 @@ func TestCalculateHealth(t *testing.T) {
 	totalLow := 0.0
 	totalHigh := 0.0
 	for i := 0; i < 100; i++ {
-		totalLow += CalculateHealth(1, template.HealthRange)
-		totalHigh += CalculateHealth(50, template.HealthRange)
+		totalLow += CalculateHealth(1, template.HealthRange, rng)
+		totalHigh += CalculateHealth(50, template.HealthRange, rng)
 	}
 
 	if totalLow/100 >= totalHigh/100 {
@@ -150,10 +155,11 @@ func TestCalculateEnergy(t *testing.T) {
 	template := StatTemplate{
 		EnergyRange: [2]float64{0.9, 1.1},
 	}
+	rng := ai.NewRng(1)
 
 	// Energy should scale with level
-	energy1 := CalculateEnergy(1, template.EnergyRange)
-	energy50 := CalculateEnergy(50, template.EnergyRange)
+	energy1 := CalculateEnergy(1, template.EnergyRange, rng)
+	energy50 := CalculateEnergy(50, template.EnergyRange, rng)
 
 	if energy1 < 25 || energy1 > 60 {
 		t.Errorf("Level 1 energy out of expected range: %f", energy1)
@@ -165,6 +171,7 @@ func TestCalculateEnergy(t *testing.T) {
 }
 
 func TestGenerateBoxerStats(t *testing.T) {
+	rng := ai.NewRng(1)
 	tests := []struct {
 		level    int
 		archName string
@@ -181,7 +188,7 @@ func TestGenerateBoxerStats(t *testing.T) {
 			t.Fatalf("Archetype %q not found", tt.archName)
 		}
 
-		stats := GenerateBoxerStats(tt.level, *arch)
+		stats := GenerateBoxerStats(tt.level, *arch, rng)
 
 		// All stats should be positive
 		if stats.Strength <= 0 {
@@ -215,15 +222,17 @@ func TestGenerateBoxerStats(t *testing.T) {
 }
 
 func TestGenerateExperience(t *testing.T) {
+	rng := ai.NewRng(1)
+
 	// XP should increase with level
-	xp1 := GenerateExperience(1)
+	xp1 := GenerateExperience(1, rng)
 	if xp1 != 0 {
 		t.Errorf("Level 1 experience should be 0, got %f", xp1)
 	}
 
-	xp10 := GenerateExperience(10)
-	xp20 := GenerateExperience(20)
-	xp50 := GenerateExperience(50)
+	xp10 := GenerateExperience(10, rng)
+	xp20 := GenerateExperience(20, rng)
+	xp50 := GenerateExperience(50, rng)
 
 	if xp10 < 700 || xp10 > 1500 {
 		t.Errorf("Level 10 experience out of expected range: %f", xp10)
@@ -240,6 +249,7 @@ func TestGenerateExperience(t *testing.T) {
 }
 
 func TestGenerateCareerRecord(t *testing.T) {
+	rng := ai.NewRng(1)
 	tests := []struct {
 		level        int
 		archName     string
@@ -258,8 +268,8 @@ func TestGenerateCareerRecord(t *testing.T) {
 			t.Fatalf("Archetype %q not found", tt.archName)
 		}
 
-		stats := GenerateBoxerStats(tt.level, *arch)
-		record := GenerateCareerRecord(tt.level, *arch, stats)
+		stats := GenerateBoxerStats(tt.level, *arch, rng)
+		record := GenerateCareerRecord(tt.level, *arch, stats, rng)
 
 		totalFights := record.Wins + record.Losses + record.Draws
 
@@ -286,13 +296,14 @@ func TestGenerateCareerRecord(t *testing.T) {
 }
 
 func TestHighLevelFighterStats(t *testing.T) {
+	rng := ai.NewRng(1)
+
 	// High level fighters (L40+) should have clear specialties
 	// and shouldn't be perfectly balanced
-
 	for i := 0; i < 20; i++ {
-		level := 40 + randIntn(11) // Random level 40-50
-		arch := RandomArchetype()
-		stats := GenerateBoxerStats(level, arch)
+		level := 40 + rng.Intn(11) // Random level 40-50
+		arch := RandomArchetype(rng)
+		stats := GenerateBoxerStats(level, arch, rng)
 
 		// No fighter should have all stats > 90 (too perfect)
 		tooPerfect := stats.Strength > 90 && stats.Defense > 90 && stats.Agility > 90
@@ -304,9 +315,10 @@ func TestHighLevelFighterStats(t *testing.T) {
 }
 
 func TestGenerateMapPosition(t *testing.T) {
+	rng := ai.NewRng(1)
 	validCount := 0
 	for i := 0; i < 100; i++ {
-		x, y := GenerateMapPosition()
+		x, y := GenerateMapPosition(rng)
 
 		// Positions should be within valid bounds (with margin)
 		if x >= 2.0 && x <= 98.0 && y >= 2.0 && y <= 71.33 {

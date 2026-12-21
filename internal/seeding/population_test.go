@@ -22,7 +22,7 @@ func TestNewPopulationGenerator(t *testing.T) {
 
 func TestGenerateAIBoxer(t *testing.T) {
 	g := NewPopulationGenerator()
-	boxer := g.GenerateAIBoxer(1)
+	boxer := g.GenerateAIBoxer(1, 1, 0)
 
 	// Verify name fields
 	if boxer.Name.FirstName == "" {
@@ -86,7 +86,7 @@ func TestGenerateAIBoxer(t *testing.T) {
 
 func TestGenerateAIPopulation(t *testing.T) {
 	g := NewPopulationGenerator()
-	boxers := g.GenerateAIPopulation(50, 99)
+	boxers := g.GenerateAIPopulation(50, 99, 1)
 
 	if len(boxers) != 50 {
 		t.Errorf("Expected 50 boxers, got %d", len(boxers))
@@ -112,7 +112,7 @@ func TestGenerateAIPopulation(t *testing.T) {
 
 func TestAIBoxerToBoxerCreate(t *testing.T) {
 	g := NewPopulationGenerator()
-	boxer := g.GenerateAIBoxer(123)
+	boxer := g.GenerateAIBoxer(123, 1, 0)
 
 	createReq := boxer.ToBoxerCreate()
 
@@ -156,7 +156,7 @@ func TestAIBoxerToBoxerCreate(t *testing.T) {
 }
 
 func TestGenerateBoxersForSeeding(t *testing.T) {
-	createReqs, err := GenerateBoxersForSeeding(25, 456)
+	createReqs, err := GenerateBoxersForSeeding(25, 456, 1)
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestGenerateBoxersForSeeding(t *testing.T) {
 
 func TestPopulationDiversity(t *testing.T) {
 	g := NewPopulationGenerator()
-	boxers := g.GenerateAIPopulation(100, 1)
+	boxers := g.GenerateAIPopulation(100, 1, 1)
 
 	// Check name diversity
 	names := make(map[string]bool)
@@ -229,7 +229,7 @@ func TestPopulationDiversity(t *testing.T) {
 
 func TestGenderDistribution(t *testing.T) {
 	g := NewPopulationGenerator()
-	boxers := g.GenerateAIPopulation(200, 1)
+	boxers := g.GenerateAIPopulation(200, 1, 1)
 
 	maleCount := 0
 	femaleCount := 0
@@ -266,7 +266,7 @@ func TestGenderDistribution(t *testing.T) {
 
 func TestNicknameFrequency(t *testing.T) {
 	g := NewPopulationGenerator()
-	boxers := g.GenerateAIPopulation(100, 1)
+	boxers := g.GenerateAIPopulation(100, 1, 1)
 
 	withNickname := 0
 	for _, boxer := range boxers {
@@ -285,7 +285,7 @@ func TestNicknameFrequency(t *testing.T) {
 
 func TestPrintSummary(t *testing.T) {
 	g := NewPopulationGenerator()
-	boxer := g.GenerateAIBoxer(1)
+	boxer := g.GenerateAIBoxer(1, 1, 0)
 
 	// This test just verifies PrintSummary doesn't panic
 	// Actual output verification would require capturing stdout

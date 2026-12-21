@@ -3,6 +3,8 @@ package seeding
 import (
 	"strings"
 	"testing"
+
+	"github.com/mormm/boxing/internal/ai"
 )
 
 func TestNewNameGenerator(t *testing.T) {
@@ -31,7 +33,8 @@ func TestNewNameGenerator(t *testing.T) {
 
 func TestGenerateBoxerNameMale(t *testing.T) {
 	g := NewNameGenerator()
-	name := g.GenerateBoxerName("male", false)
+	rng := ai.NewRng(1)
+	name := g.GenerateBoxerName("male", false, rng)
 
 	if name.FirstName == "" {
 		t.Error("Expected non-empty first name")
@@ -53,7 +56,8 @@ func TestGenerateBoxerNameMale(t *testing.T) {
 
 func TestGenerateBoxerNameFemale(t *testing.T) {
 	g := NewNameGenerator()
-	name := g.GenerateBoxerName("female", false)
+	rng := ai.NewRng(1)
+	name := g.GenerateBoxerName("female", false, rng)
 
 	if name.FirstName == "" {
 		t.Error("Expected non-empty first name")
@@ -74,11 +78,12 @@ func TestGenerateBoxerNameFemale(t *testing.T) {
 
 func TestGenerateBoxerNameWithNickname(t *testing.T) {
 	g := NewNameGenerator()
+	rng := ai.NewRng(1)
 
 	// Generate multiple times to find one with a nickname
 	var hasNickname bool
 	for i := 0; i < 20; i++ {
-		name := g.GenerateBoxerName("male", true)
+		name := g.GenerateBoxerName("male", true, rng)
 		if name.Nickname != nil {
 			hasNickname = true
 			break
@@ -92,11 +97,12 @@ func TestGenerateBoxerNameWithNickname(t *testing.T) {
 
 func TestGenerateBoxerNameFullNameFormat(t *testing.T) {
 	g := NewNameGenerator()
+	rng := ai.NewRng(1)
 
 	// Find a name with nickname to test format
 	var testName BoxerName
 	for i := 0; i < 20; i++ {
-		testName = g.GenerateBoxerName("male", true)
+		testName = g.GenerateBoxerName("male", true, rng)
 		if testName.Nickname != nil {
 			break
 		}
@@ -119,35 +125,17 @@ func TestGenerateBoxerNameFullNameFormat(t *testing.T) {
 
 func TestNameGenerationDiversity(t *testing.T) {
 	g := NewNameGenerator()
+	rng := ai.NewRng(1)
 
 	// Generate 50 names and check for reasonable diversity
 	names := make(map[string]bool)
 	for i := 0; i < 50; i++ {
-		name := g.GenerateBoxerName("male", false)
+		name := g.GenerateBoxerName("male", false, rng)
 		names[name.FullName] = true
 	}
 
 	// Should have at least 40 unique names out of 50 (allowing some duplicates)
 	if len(names) < 40 {
 		t.Errorf("Expected at least 40 unique names, got %d", len(names))
-	}
-}
-
-func TestGlobalRandInit(t *testing.T) {
-	// Test that global rand is initialized and works
-	val1 := randFloat64()
-	val2 := randFloat64()
-
-	if val1 < 0 || val1 > 1 {
-		t.Errorf("randFloat64 returned value out of range: %f", val1)
-	}
-
-	if val2 < 0 || val2 > 1 {
-		t.Errorf("randFloat64 returned value out of range: %f", val2)
-	}
-
-	val3 := randIntn(100)
-	if val3 < 0 || val3 >= 100 {
-		t.Errorf("randIntn(100) returned value out of range: %d", val3)
 	}
 }

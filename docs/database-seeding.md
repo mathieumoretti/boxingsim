@@ -76,6 +76,25 @@ The seeding process is designed to:
 - Work with the existing database connection setup
 - Be easily runnable during initial setup or reset scenarios
 
+## Reproducible world (MAT-185)
+
+The AI boxer population is generated from a seeded RNG, so the world is a
+pure function of `(seed, count)`:
+
+```bash
+make world WORLD_COUNT=500 SEED=1     # a reproducible 500-fighter world
+make seed-pop COUNT=200 SEED=42       # a reproducible 200-fighter population
+```
+
+- Same `SEED` + count → an **identical** population (names, archetypes, levels, stats, career, map positions).
+- Different `SEED` → a **different** population.
+- `SEED` defaults to `1`; `COUNT` / `WORLD_COUNT` default to `100` / `500`.
+- Equivalent direct invocation: `go run cmd/seed/main.go population --count=200 --seed=42` (accepts both `--seed N` and `--seed=N`).
+
+> Note: the seeder skips boxers whose name already exists, so an intra-batch
+> name collision means a world may create slightly fewer than the requested
+> count. This is deterministic (reproducible) but not count-exact.
+
 ## Design Considerations
 
 1. **Separation of Concerns**: The seeding logic is separated from the main server code for clarity and maintainability.
