@@ -33,10 +33,12 @@ func (p *SQLMetaProvider) ServerVersion(ctx context.Context) (string, error) {
 }
 
 // GooseVersion returns the highest applied goose migration version, or 0 if
-// none have been applied.
+// none have been applied. Uses the goose v3 `goose_db_version` layout
+// (version_id + is_applied).
 func (p *SQLMetaProvider) GooseVersion(ctx context.Context) (int64, error) {
 	var v int64
-	if err := p.db.QueryRowContext(ctx, "SELECT COALESCE(max(version), 0) FROM goose_db_version").Scan(&v); err != nil {
+	if err := p.db.QueryRowContext(ctx,
+		"SELECT COALESCE(max(version_id), 0) FROM goose_db_version WHERE is_applied = true").Scan(&v); err != nil {
 		return 0, err
 	}
 	return v, nil

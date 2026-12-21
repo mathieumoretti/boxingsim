@@ -135,6 +135,15 @@ All application environment variables use the `BOXING_` prefix.
 |----------|----------|---------|-------------|
 | `BOXING_LOGGING_LEVEL` | No | `info` | Log level (`debug`, `info`, `warn`, `error`) |
 
+### Snapshot Configuration (MAT-45)
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `BOXING_SNAPSHOT_DIR` | No | `snapshots` | Directory where `snapshot save` writes snapshot dirs (gitignored; contains client data) |
+| `BOXING_SNAPSHOT_DOCKER_CONTAINER` | No | `boxing-postgres` | Postgres container to run `pg_dump`/`pg_restore` inside; set empty to fall back to native `pg_dump` on PATH |
+
+> ⚠️ **Confidentiality**: Snapshot dumps contain the full database (users, password hashes, player boxers, fight history). Treat them as sensitive outside development and never commit them — `snapshots/` is gitignored.
+
 ---
 
 ## Secrets Management
