@@ -123,4 +123,8 @@ func readEnvConfig(v *viper.Viper) {
 
 	// Logging configuration
 	bindEnvVar(v, "logging.level", envPrefix+"_LOGGING_LEVEL")
+
+	// Snapshot configuration (MAT-45)
+	bindEnvVar(v, "snapshot.dir", envPrefix+"_SNAPSHOT_DIR")
+	bindEnvVar(v, "snapshot.docker_container", envPrefix+"_SNAPSHOT_DOCKER_CONTAINER")
 }

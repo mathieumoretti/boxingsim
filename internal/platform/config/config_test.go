@@ -406,6 +406,36 @@ func TestConfigYAMLOverrideByEnvVar(t *testing.T) {
 	assert.Equal(t, 9999, cfg.Server.Port, "Env var BOXING_SERVER_PORT should override YAML value")
 }
 
+func TestSnapshotConfigDefaults(t *testing.T) {
+	t.Setenv("BOXING_SNAPSHOT_DIR", "")
+	t.Setenv("BOXING_SNAPSHOT_DOCKER_CONTAINER", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Snapshot.Dir != "snapshots" {
+		t.Errorf("Snapshot.Dir default = %q, want %q", cfg.Snapshot.Dir, "snapshots")
+	}
+	if cfg.Snapshot.DockerContainer != "boxing-postgres" {
+		t.Errorf("Snapshot.DockerContainer default = %q, want %q", cfg.Snapshot.DockerContainer, "boxing-postgres")
+	}
+}
+
+func TestSnapshotConfigEnvOverride(t *testing.T) {
+	t.Setenv("BOXING_SNAPSHOT_DIR", "my-snapshots")
+	t.Setenv("BOXING_SNAPSHOT_DOCKER_CONTAINER", "other-pg")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Snapshot.Dir != "my-snapshots" {
+		t.Errorf("Snapshot.Dir = %q, want env override", cfg.Snapshot.Dir)
+	}
+	if cfg.Snapshot.DockerContainer != "other-pg" {
+		t.Errorf("Snapshot.DockerContainer = %q, want env override", cfg.Snapshot.DockerContainer)
+	}
+}
+
 func TestLoadTestDBConfig_MissingEnvVars(t *testing.T) {
 	// Save all TEST_DB_* env vars
 	saved := map[string]string{

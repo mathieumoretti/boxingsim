@@ -20,6 +20,7 @@ type Config struct {
 	Development DevelopmentConfig `mapstructure:"development"`
 	Goals       GoalsConfig       `mapstructure:"goals"`
 	WorldEvents WorldEventsConfig `mapstructure:"world_events"`
+	Snapshot    SnapshotConfig    `mapstructure:"snapshot"`
 }
 
 // DevelopmentConfig holds the AI boxer development engine settings (MAT-183).
@@ -41,6 +42,12 @@ type WorldEventsConfig struct {
 	UpsetMinRankGap  int `mapstructure:"upset_min_rank_gap"`  // Rank gap that makes an upset major (default: 3)
 	RankMovementTopN int `mapstructure:"rank_movement_top_n"` // Entering/leaving this band is a major rank movement (default: 10)
 	WorldTopN        int `mapstructure:"world_top_n"`         // Top-N band for world-level events (default: 3)
+}
+
+// SnapshotConfig holds snapshot save/load settings (MAT-45).
+type SnapshotConfig struct {
+	Dir             string `mapstructure:"dir"`              // Default: "snapshots"
+	DockerContainer string `mapstructure:"docker_container"` // Default: "boxing-postgres"
 }
 
 // DatabaseConfig holds PostgreSQL connection settings.
@@ -232,6 +239,14 @@ func applyDefaults(cfg *Config) {
 	}
 	if cfg.Goals.MinActive == 0 {
 		cfg.Goals.MinActive = 1 // Re-select when below 1 active goal
+	}
+
+	// Snapshot defaults (MAT-45)
+	if cfg.Snapshot.Dir == "" {
+		cfg.Snapshot.Dir = "snapshots"
+	}
+	if cfg.Snapshot.DockerContainer == "" {
+		cfg.Snapshot.DockerContainer = "boxing-postgres"
 	}
 
 	// World event importance rule table (MAT-181, ADR-010 §7)
