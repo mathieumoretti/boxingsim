@@ -53,6 +53,18 @@ func ParseMajor(version string) int {
 	return n
 }
 
+// serverVersionToken returns the first whitespace-delimited token of a
+// `SELECT version()` string that carries a numeric major version
+// (e.g. "PostgreSQL 16.14 (Debian ...)" → "16.14"), or "" if none does.
+func serverVersionToken(version string) string {
+	for _, tok := range strings.Fields(version) {
+		if ParseMajor(tok) > 0 {
+			return tok
+		}
+	}
+	return ""
+}
+
 // SelectEngine picks the usable engine (MAT-45):
 //   - Docker, if a container is configured and the probe (injected Prober,
 //     else the default docker psql probe) succeeds — the probe is

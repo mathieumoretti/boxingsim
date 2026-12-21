@@ -3,7 +3,6 @@ package snapshot
 import (
 	"context"
 	"database/sql"
-	"strings"
 )
 
 // SQLMetaProvider is the production MetaProvider, backed by a *sql.DB. It
@@ -18,18 +17,15 @@ func NewSQLMetaProvider(db *sql.DB) *SQLMetaProvider {
 	return &SQLMetaProvider{db: db}
 }
 
-// ServerVersion returns the first whitespace-delimited token of
-// `SELECT version()`.
+// ServerVersion returns the first version-bearing token of
+// `SELECT version()` (e.g. "16.14"), or "" if the string carries no
+// numeric version.
 func (p *SQLMetaProvider) ServerVersion(ctx context.Context) (string, error) {
 	var v string
 	if err := p.db.QueryRowContext(ctx, "SELECT version()").Scan(&v); err != nil {
 		return "", err
 	}
-	fields := strings.Fields(v)
-	if len(fields) == 0 {
-		return "", nil
-	}
-	return fields[0], nil
+	return serverVersionToken(v), nil
 }
 
 // GooseVersion returns the highest applied goose migration version, or 0 if
