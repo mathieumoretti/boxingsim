@@ -195,8 +195,21 @@ func (s *Service) Load(ctx context.Context, name string, force bool) (*Manifest,
 		return nil, fmt.Errorf("read active backends: %w", err)
 	}
 	live := LiveState{DBName: s.Cfg.DBName, GooseVersion: gooseVersion, ActiveBackends: activeBackends}
+	gates := BuildGateErrors(m, live)
 
-	if gates := BuildGateErrors(m, live); len(gates) > 0 && !force {
+	if force {
+		// --force skips the confirmation prompt, not the disclosure: the
+		// operator still sees the warnings and the gate being overridden
+		// (spec: warn before confirm).
+		for _, w := range BuildWarnings(m, live) {
+			fmt.Fprintln(s.Out, w)
+		}
+		for _, g := range gates {
+			fmt.Fprintln(s.Out, g)
+		}
+	}
+
+	if len(gates) > 0 && !force {
 		return nil, errors.New(strings.Join(gates, "; "))
 	}
 

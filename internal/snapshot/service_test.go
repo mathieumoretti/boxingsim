@@ -213,6 +213,29 @@ func TestLoadGooseGate(t *testing.T) {
 	}
 }
 
+func TestLoadForcePrintsGatesAndWarnings(t *testing.T) {
+	eng := &fakeEngine{kind: "docker", version: "PostgreSQL 16.3", dumpBytes: []byte("DUMPDATA")}
+	meta := &fakeMeta{gooseVersion: 14, rowCounts: map[string]int64{"users": 2}, activeBackends: 1}
+	s, out := newTestService(t, eng, meta, nil, false)
+	if _, err := s.Save(context.Background(), "base"); err != nil {
+		t.Fatal(err)
+	}
+	// Live schema moved on since the save (gate) and a backend is active (warning).
+	meta.gooseVersion = 15
+	if _, err := s.Load(context.Background(), "base", true); err != nil {
+		t.Fatalf("forced load should proceed: %v", err)
+	}
+	if !strings.Contains(out.String(), "schema drift") {
+		t.Error("forced load must surface the goose-drift gate it overrides")
+	}
+	if !strings.Contains(out.String(), "active connection") {
+		t.Error("forced load must surface the active-connections warning")
+	}
+	if eng.restoreCalls != 1 {
+		t.Errorf("Restore calls = %d, want 1 after forced load", eng.restoreCalls)
+	}
+}
+
 func TestLoadNonInteractiveRefuses(t *testing.T) {
 	eng := &fakeEngine{kind: "docker", version: "PostgreSQL 16.3", dumpBytes: []byte("DUMPDATA")}
 	meta := &fakeMeta{gooseVersion: 14, rowCounts: map[string]int64{"users": 2}, activeBackends: 0}
