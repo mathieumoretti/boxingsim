@@ -60,10 +60,109 @@ func first(n int, rows []snapshotRow) []snapshotRow {
 	return rows[:n]
 }
 
+// personaRow is one persona's determinism-relevant columns (MAT-180).
+type personaRow struct {
+	boxerID   int
+	archetype string
+	drives    [5]float64 // aggression, discipline, ambition, caution, potential
+}
+
+// snapshotPersonas reads every persona, ordered by boxer_id.
+func snapshotPersonas(t *testing.T, db *sql.DB) []personaRow {
+	t.Helper()
+	ctx := context.Background()
+	rows, err := db.QueryContext(ctx, `
+		SELECT boxer_id, archetype, aggression, discipline, ambition, caution, potential
+		FROM personas ORDER BY boxer_id`)
+	if err != nil {
+		t.Fatalf("persona snapshot: %v", err)
+	}
+	defer rows.Close()
+
+	var out []personaRow
+	for rows.Next() {
+		var p personaRow
+		if err := rows.Scan(&p.boxerID, &p.archetype, &p.drives[0], &p.drives[1], &p.drives[2], &p.drives[3], &p.drives[4]); err != nil {
+			t.Fatalf("scan persona: %v", err)
+		}
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate personas: %v", err)
+	}
+	return out
+}
+
+// ageRow is one boxer's seeded age (MAT-182).
+type ageRow struct {
+	boxerID int
+	age     int
+}
+
+// snapshotAges reads every boxer's age, ordered by id.
+func snapshotAges(t *testing.T, db *sql.DB) []ageRow {
+	t.Helper()
+	ctx := context.Background()
+	rows, err := db.QueryContext(ctx, `SELECT id, age FROM boxers ORDER BY id`)
+	if err != nil {
+		t.Fatalf("age snapshot: %v", err)
+	}
+	defer rows.Close()
+
+	var out []ageRow
+	for rows.Next() {
+		var a ageRow
+		if err := rows.Scan(&a.boxerID, &a.age); err != nil {
+			t.Fatalf("scan age: %v", err)
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate ages: %v", err)
+	}
+	return out
+}
+
+// goalRow is one goal's determinism-relevant columns (MAT-184).
+// priority is REAL in the schema (00018_goals.up.sql), not an integer.
+type goalRow struct {
+	boxerID  int
+	goalType string
+	priority float64
+}
+
+// snapshotGoals reads every goal, ordered by (boxer_id, type, priority, id);
+// the trailing id makes the order total even if two goals share type+priority.
+func snapshotGoals(t *testing.T, db *sql.DB) []goalRow {
+	t.Helper()
+	ctx := context.Background()
+	rows, err := db.QueryContext(ctx, `
+		SELECT boxer_id, type, priority FROM goals ORDER BY boxer_id, type, priority, id`)
+	if err != nil {
+		t.Fatalf("goal snapshot: %v", err)
+	}
+	defer rows.Close()
+
+	var out []goalRow
+	for rows.Next() {
+		var g goalRow
+		if err := rows.Scan(&g.boxerID, &g.goalType, &g.priority); err != nil {
+			t.Fatalf("scan goal: %v", err)
+		}
+		out = append(out, g)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate goals: %v", err)
+	}
+	return out
+}
+
 // TestSeedPopulation_CoreDeterministic pins the MAT-185 acceptance criterion
 // end-to-end: the persisted AI population is a pure function of (worldSeed,
 // count). Same seed + count reproduces an identical population; a different
-// seed produces a different one.
+// seed produces a different one. It also covers the combined generation
+// (MAT-180 persona, MAT-182 age, MAT-184 goals) which never ran under a seed
+// before this branch.
 func TestSeedPopulation_CoreDeterministic(t *testing.T) {
 	dbA, _ := db.FreshDatabaseWithMigrations(t, "pop_det_a", true)
 	dbB, _ := db.FreshDatabaseWithMigrations(t, "pop_det_b", true)
@@ -117,5 +216,49 @@ func TestSeedPopulation_CoreDeterministic(t *testing.T) {
 				t.Fatalf("boxer %d (%q) stat %f out of bounds [5,98]", i, r.name, v)
 			}
 		}
+	}
+
+	// --- Combined generation (MAT-180 / 182 / 184) under a seed ---
+	// These tables are written in the same loop as the core boxer; before this
+	// branch nothing exercised them under a seed. Same seed -> identical,
+	// different seed -> different, and non-empty (the writes actually ran).
+
+	// MAT-180 persona.
+	persA, persB, persC := snapshotPersonas(t, dbA), snapshotPersonas(t, dbB), snapshotPersonas(t, dbC)
+	if len(persA) == 0 {
+		t.Fatal("no personas seeded (MAT-180 write silently failed?)")
+	}
+	if !reflect.DeepEqual(persA, persB) {
+		t.Fatal("same seed 101 produced different personas (MAT-180 not deterministic)")
+	}
+	if reflect.DeepEqual(persA, persC) {
+		t.Fatal("seed 101 vs 102 produced identical personas (seed not applied to MAT-180)")
+	}
+
+	// MAT-182 age (age column only; age_as_of is wall-clock, intentionally excluded).
+	ageA, ageB, ageC := snapshotAges(t, dbA), snapshotAges(t, dbB), snapshotAges(t, dbC)
+	if len(ageA) == 0 {
+		t.Fatal("no ages seeded (MAT-182 write silently failed?)")
+	}
+	if !reflect.DeepEqual(ageA, ageB) {
+		t.Fatal("same seed 101 produced different ages (MAT-182 not deterministic)")
+	}
+	if reflect.DeepEqual(ageA, ageC) {
+		t.Fatal("seed 101 vs 102 produced identical ages (seed not applied to MAT-182)")
+	}
+
+	// MAT-184 goals.
+	goalsA, goalsB, goalsC := snapshotGoals(t, dbA), snapshotGoals(t, dbB), snapshotGoals(t, dbC)
+	if len(goalsA) == 0 {
+		t.Fatal("no goals seeded (MAT-184 write silently failed?)")
+	}
+	if len(goalsA) != len(goalsB) {
+		t.Fatalf("same seed, different goal counts: A=%d B=%d", len(goalsA), len(goalsB))
+	}
+	if !reflect.DeepEqual(goalsA, goalsB) {
+		t.Fatal("same seed 101 produced different goals (MAT-184 not deterministic)")
+	}
+	if reflect.DeepEqual(goalsA, goalsC) {
+		t.Fatal("seed 101 vs 102 produced identical goals (seed not applied to MAT-184)")
 	}
 }
