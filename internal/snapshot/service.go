@@ -254,6 +254,7 @@ func (s *Service) printSaveSummary(m *Manifest, dir string) {
 // printLoadSummary reports the restored snapshot — aggregates only.
 func (s *Service) printLoadSummary(m *Manifest) {
 	fmt.Fprintf(s.Out, "restored snapshot: %s\n", m.Name)
+	fmt.Fprintf(s.Out, "  created:  %s\n", m.CreatedAt.UTC().Format(time.RFC3339))
 	fmt.Fprintf(s.Out, "  engine:   %s\n", m.Engine)
 	fmt.Fprintf(s.Out, "  goose:    %d\n", m.GooseVersion)
 	fmt.Fprintf(s.Out, "  tables:   %d\n", len(m.RowCounts))

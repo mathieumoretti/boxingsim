@@ -163,6 +163,9 @@ func TestLoadRoundTripRestores(t *testing.T) {
 	if !strings.Contains(out.String(), m.Name) {
 		t.Error("load summary must name the restored snapshot")
 	}
+	if !strings.Contains(out.String(), "2026-12-20T14:30:00Z") {
+		t.Error("load summary must include the snapshot timestamp (spec: name, timestamp, row counts)")
+	}
 }
 
 func TestLoadRejectsCorruptDumpBeforeRestore(t *testing.T) {
