@@ -159,6 +159,9 @@ make reset-dev                      # migrate + seed reference + seed dev
 | `make migrate` | Run migrations |
 | `make seed-ref` / `make seed-dev` / `make seed-pop COUNT=N` / `make world` | Seeding |
 | `make reset-dev` | migrate + seed-ref + seed-dev |
+| `make snapshot-save` | Save full simulation state (`NAME=pre-reset`) |
+| `make snapshot-load` | Load a saved state (`NAME=pre-reset FORCE=1`) |
+| `make snapshot-list` | List saved snapshots |
 | `make frontend-build` / `make frontend-dev` | `npm run build` / `npm start` (run at repo root) |
 | `make docker-up` / `make docker-down` | Docker services |
 

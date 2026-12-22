@@ -50,3 +50,8 @@ world_events:                 # World event importance rule table (MAT-181, ADR-
   upset_min_rank_gap: 3       # A win by a boxer ranked 3+ places lower is a major upset
   rank_movement_top_n: 10     # Entering/leaving the top 10 is a major rank movement
   world_top_n: 3              # Top-3 rank-1 change / retirement is a world-level event
+
+# Snapshot save/restore (MAT-45) — uncomment to override the defaults:
+# snapshot:
+#   dir: snapshots
+#   docker_container: boxing-postgres

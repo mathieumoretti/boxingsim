@@ -75,6 +75,9 @@ coverage.out
 coverage.html
 cover/
 
+# Snapshot artifacts contain client data — never commit (MAT-45)
+snapshots/
+
 .github/agents/
 .github/hooks/
 .github/skills/

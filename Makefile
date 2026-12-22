@@ -1,4 +1,4 @@
-.PHONY: help build run dev worker test lint fmt docker-up docker-down clean frontend-build frontend-dev seed db-create migrate seed-ref seed-dev world reset-dev test-db test-db-clean test-unit-only test-integration snapshot-save snapshot-load seed-pop
+.PHONY: help build run dev worker test lint fmt docker-up docker-down clean frontend-build frontend-dev seed db-create migrate seed-ref seed-dev world reset-dev test-db test-db-clean test-unit-only test-integration snapshot-save snapshot-load snapshot-list seed-pop
 
 .DEFAULT_GOAL := help
 
@@ -30,8 +30,9 @@ help:
 	@echo "make test-db-clean - Remove orphaned test databases"
 	@echo "make test-unit-only - Run unit tests only (fast, no database)"
 	@echo "make test-integration - Run integration tests (uses BOXING_DATABASE_* or TEST_DB_* config)"
-	@echo "make snapshot-save - Save current simulation state"
-	@echo "make snapshot-load - Load saved simulation state"
+	@echo "make snapshot-save [NAME=...] - Save current simulation state (make snapshot-save NAME=pre-reset)"
+	@echo "make snapshot-load [NAME=... FORCE=1] - Load saved simulation state"
+	@echo "make snapshot-list - List saved snapshots"
 
 build:
 	go build -o bin/boxing cmd/server/main.go
@@ -118,13 +119,19 @@ test-integration: ## Run integration tests with isolated database per-test (uses
 	@echo "Running integration tests..."
 	gotestsum --format=short-verbose -- -tags=integration ./internal/integration/...
 
+# Snapshot save/load (MAT-45)
+# Usage: make snapshot-save NAME=pre-reset
+#        make snapshot-load NAME=pre-reset FORCE=1
+NAME ?= snapshot
+
 snapshot-save:
-	# This would be implemented for saving simulation state
-	echo "Snapshot save command - placeholder"
+	go run cmd/snapshot/main.go save --name=$(NAME)
 
 snapshot-load:
-	# This would be implemented for loading simulation state
-	echo "Snapshot load command - placeholder"
+	go run cmd/snapshot/main.go load $(NAME) $(if $(FORCE),--force)
+
+snapshot-list:
+	go run cmd/snapshot/main.go list
 
 worker:
 	go run cmd/worker/main.go
