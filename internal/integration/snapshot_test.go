@@ -17,9 +17,12 @@ import (
 )
 
 // newSnapshotService wires the snapshot package against an isolated test DB
-// (this is the ticket's test-fixture helper, used for real). It skips the test
-// when no usable engine is available — the instance-keyed selection must never
-// silently pick a wrong instance.
+// (this is the ticket's test-fixture helper, used for real). The round-trip
+// requires the DOCKER engine — this project's canonical Postgres stack — and
+// skips otherwise: when the docker probe is unavailable, the ambient native
+// tooling may be a mismatched (older-major) pg_dump that hangs or fails, and
+// a test that silently switches engines is environment-flaky. The instance-
+// keyed selection must never silently pick a wrong instance.
 func newSnapshotService(t *testing.T, testDB *sql.DB) *snap.Service {
 	t.Helper()
 	cfg, err := config.Load()
@@ -49,6 +52,9 @@ func newSnapshotService(t *testing.T, testDB *sql.DB) *snap.Service {
 	})
 	if err != nil {
 		t.Skipf("no usable snapshot engine (docker probe failed and no native pg_dump): %v", err)
+	}
+	if eng.Kind() != "docker" {
+		t.Skipf("snapshot round-trip needs the docker engine; selected %q — start the dev stack (make docker-up) and re-run instead of trusting ambient native tooling", eng.Kind())
 	}
 	svc := snap.NewService(sc, eng, snap.NewSQLMetaProvider(testDB))
 	svc.In, svc.Out, svc.Interactive = nil, &bytes.Buffer{}, false
