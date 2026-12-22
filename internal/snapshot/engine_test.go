@@ -3,6 +3,8 @@ package snapshot
 import (
 	"context"
 	"errors"
+	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -16,6 +18,31 @@ func TestParseMajor(t *testing.T) {
 		if got := ParseMajor(c.in); got != c.want {
 			t.Errorf("ParseMajor(%q) = %d, want %d", c.in, got, c.want)
 		}
+	}
+}
+
+// TestRunCapturedSurfacesToolStderr pins the engine failure contract: a
+// pg_dump/pg_restore failure must carry the tool's stderr — a bare
+// "exit status 1" discards the one fact that explains WHY the dump failed
+// (MAT-45: reproduced as an undiagnosable integration-test failure).
+func TestRunCapturedSurfacesToolStderr(t *testing.T) {
+	const marker = "fake-tool-stderr-marker"
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("cmd", "/c", "echo "+marker+" 1>&2 & exit 1")
+	} else {
+		cmd = exec.Command("sh", "-c", "echo "+marker+" >&2; exit 1")
+	}
+
+	err := runCaptured(cmd)
+	if err == nil {
+		t.Fatal("runCaptured must return the command's error")
+	}
+	if !strings.Contains(err.Error(), "exit status 1") {
+		t.Errorf("error must still carry the exit status, got %q", err)
+	}
+	if !strings.Contains(err.Error(), marker) {
+		t.Errorf("error must include the tool's stderr, got %q", err)
 	}
 }
 

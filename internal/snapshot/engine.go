@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -133,7 +134,7 @@ func (e dockerEngine) Dump(ctx context.Context, dbName string, out io.Writer) er
 	cmd := exec.CommandContext(ctx, "docker", "exec", e.cfg.DockerContainer,
 		"pg_dump", "-U", e.cfg.User, "-d", dbName, "-Fc", "--no-owner", "--no-privileges")
 	cmd.Stdout = out
-	return cmd.Run()
+	return runCaptured(cmd)
 }
 
 func (e dockerEngine) Restore(ctx context.Context, dbName string, in io.Reader) error {
@@ -141,7 +142,7 @@ func (e dockerEngine) Restore(ctx context.Context, dbName string, in io.Reader) 
 		"pg_restore", "-U", e.cfg.User, "-d", dbName,
 		"--clean", "--if-exists", "--no-owner", "--no-privileges", "--single-transaction")
 	cmd.Stdin = in
-	return cmd.Run()
+	return runCaptured(cmd)
 }
 
 // nativeEngine uses pg_dump/pg_restore from PATH, with the password
@@ -173,7 +174,7 @@ func (e nativeEngine) Dump(ctx context.Context, dbName string, out io.Writer) er
 		"-Fc", "--no-owner", "--no-privileges")
 	cmd.Env = e.envWithPassword()
 	cmd.Stdout = out
-	return cmd.Run()
+	return runCaptured(cmd)
 }
 
 func (e nativeEngine) Restore(ctx context.Context, dbName string, in io.Reader) error {
@@ -182,5 +183,25 @@ func (e nativeEngine) Restore(ctx context.Context, dbName string, in io.Reader) 
 		"--clean", "--if-exists", "--no-owner", "--no-privileges", "--single-transaction")
 	cmd.Env = e.envWithPassword()
 	cmd.Stdin = in
-	return cmd.Run()
+	return runCaptured(cmd)
+}
+
+// runCaptured runs cmd and, on failure, returns an error carrying the
+// tool's stderr — a bare "exit status 1" from pg_dump/pg_restore discards
+// the one fact that explains why the dump or restore failed. The captured
+// output is bounded so a chatty tool cannot bloat the error.
+func runCaptured(cmd *exec.Cmd) error {
+	var errBuf bytes.Buffer
+	cmd.Stderr = &errBuf
+	err := cmd.Run()
+	if err == nil {
+		return nil
+	}
+	if msg := strings.TrimSpace(errBuf.String()); msg != "" {
+		if len(msg) > 4096 {
+			msg = "…" + msg[len(msg)-4096:]
+		}
+		return fmt.Errorf("%w: %s", err, msg)
+	}
+	return err
 }
