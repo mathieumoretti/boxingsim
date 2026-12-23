@@ -2,7 +2,7 @@
 -- MAT-192: news — one deterministic news row per world event.
 -- DDL verbatim ADR-010 §7 (approved); world_event_id UNIQUE enforces one
 -- row per event (the idempotency backstop).
--- Note: up-only migration, matching repo convention (00001-00019).
+-- Down reverses Up: drops the index, then the news table.
 
 CREATE TABLE news (
     id             BIGSERIAL PRIMARY KEY,
@@ -15,3 +15,12 @@ CREATE TABLE news (
 );
 
 CREATE INDEX idx_news_published ON news(published_at DESC);
+
+-- +goose Down
+-- SQL in this section is executed when the migration is rolled back.
+-- Reverse of Up: drop the index, then the table. The world_event_id FK is
+-- owned by news, so it disappears with the table (world_events itself is
+-- created by an earlier migration and is untouched).
+
+DROP INDEX idx_news_published;
+DROP TABLE news;
