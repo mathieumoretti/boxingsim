@@ -33,3 +33,11 @@ worker:
 
 fight:
   min_schedule_hours: 1       # Shorter minimum for faster testing
+
+condition:                    # AI condition manager (MAT-186)
+  interval_hours: 12
+  max_train_hours: 8.0
+  min_rest_hours: 4
+  max_rest_hours: 24
+  train_energy_floor: 30.0
+  fight_lead_hours: 24.0

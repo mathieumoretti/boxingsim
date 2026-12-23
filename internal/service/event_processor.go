@@ -35,6 +35,7 @@ type EventProcessor struct {
 
 	developmentSvc *DevelopmentService // MAT-183: periodic AI boxer growth/decline
 	goalSvc        *GoalService        // MAT-184: post-fight AI career-goal evaluation
+	conditionSvc   *ConditionService   // MAT-186: autonomous AI train/rest/idle decisions
 }
 
 // SetDevelopmentService injects the MAT-183 development service (optional:
@@ -47,6 +48,12 @@ func (p *EventProcessor) SetDevelopmentService(s *DevelopmentService) {
 // processing is a no-op when a worker has not wired it in).
 func (p *EventProcessor) SetGoalService(s *GoalService) {
 	p.goalSvc = s
+}
+
+// SetConditionService injects the MAT-186 condition service (optional:
+// 'condition' events fail loudly when a worker has not wired it in).
+func (p *EventProcessor) SetConditionService(s *ConditionService) {
+	p.conditionSvc = s
 }
 
 // NewEventProcessor creates a new EventProcessor instance.
@@ -101,6 +108,12 @@ func (p *EventProcessor) ProcessScheduledEvent(ctx context.Context, event *model
 			processErr = fmt.Errorf("%w: development service not initialized", ErrUnknownEventType)
 		} else {
 			processErr = p.developmentSvc.ProcessEvent(ctx, event)
+		}
+	case model.EventTypeCondition:
+		if p.conditionSvc == nil {
+			processErr = fmt.Errorf("%w: condition service not initialized", ErrUnknownEventType)
+		} else {
+			processErr = p.conditionSvc.ProcessEvent(ctx, event)
 		}
 	default:
 		processErr = fmt.Errorf("%w: %q", ErrUnknownEventType, event.EventType)
