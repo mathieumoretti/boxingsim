@@ -56,38 +56,50 @@ type BoxerUpdate struct {
 
 // BoxerResponse represents a boxer for API responses
 type BoxerResponse struct {
-	ID                    int        `json:"id"`
-	UserID                int        `json:"user_id"`
-	Name                  string     `json:"name"`
-	Nickname              *string    `json:"nickname"`
-	PositionX             float64    `json:"position_x"`
-	PositionY             float64    `json:"position_y"`
-	Health                float64    `json:"health"`
-	Energy                float64    `json:"energy"`
-	Strength              float64    `json:"strength"`
-	Defense               float64    `json:"defense"`
-	Agility               float64    `json:"agility"`
-	Experience            float64    `json:"experience"`
-	Level                 int        `json:"level"`
-	FatigueScore          float64    `json:"fatigue_score"`
-	ForcedRestUntil       *time.Time `json:"forced_rest_until"`
-	ForcedRecoveryUntil   *time.Time `json:"forced_recovery_until"`
-	NextAvailableAt       *time.Time `json:"next_available_at"`
-	Wins                  int        `json:"wins"`
-	Losses                int        `json:"losses"`
-	Draws                 int        `json:"draws"`
-	Age                   *int       `json:"age"`
-	CareerStage           *string    `json:"career_stage"`
-	Knockouts             int        `json:"knockouts"`
-	KnockdownsSuffered    int        `json:"knockdowns_suffered"`
-	Persona               *Persona   `json:"persona"`      // nil for player boxers
-	ActiveGoals           []Goal     `json:"active_goals"` // empty for player boxers
-	IsOnForcedRecovery    bool       `json:"is_on_forced_recovery"`
-	NeedsMedicalAttention bool       `json:"needs_medical_attention"`
-	HasActiveRest         bool       `json:"has_active_rest"`
-	NextAvailableTraining *time.Time `json:"next_available_training,omitempty"`
-	CreatedAt             time.Time  `json:"created_at"`
-	UpdatedAt             time.Time  `json:"updated_at"`
+	ID                    int         `json:"id"`
+	UserID                int         `json:"user_id"`
+	Name                  string      `json:"name"`
+	Nickname              *string     `json:"nickname"`
+	PositionX             float64     `json:"position_x"`
+	PositionY             float64     `json:"position_y"`
+	Health                float64     `json:"health"`
+	Energy                float64     `json:"energy"`
+	Strength              float64     `json:"strength"`
+	Defense               float64     `json:"defense"`
+	Agility               float64     `json:"agility"`
+	Experience            float64     `json:"experience"`
+	Level                 int         `json:"level"`
+	FatigueScore          float64     `json:"fatigue_score"`
+	ForcedRestUntil       *time.Time  `json:"forced_rest_until"`
+	ForcedRecoveryUntil   *time.Time  `json:"forced_recovery_until"`
+	NextAvailableAt       *time.Time  `json:"next_available_at"`
+	Wins                  int         `json:"wins"`
+	Losses                int         `json:"losses"`
+	Draws                 int         `json:"draws"`
+	Age                   *int        `json:"age"`
+	CareerStage           *string     `json:"career_stage"`
+	Knockouts             int         `json:"knockouts"`
+	KnockdownsSuffered    int         `json:"knockdowns_suffered"`
+	Persona               *Persona    `json:"persona"`      // nil for player boxers
+	ActiveGoals           []Goal      `json:"active_goals"` // empty for player boxers
+	IsOnForcedRecovery    bool        `json:"is_on_forced_recovery"`
+	NeedsMedicalAttention bool        `json:"needs_medical_attention"`
+	HasActiveRest         bool        `json:"has_active_rest"`
+	NextAvailableTraining *time.Time  `json:"next_available_training,omitempty"`
+	NextAction            *NextAction `json:"next_action"` // nil when no pending train/rest plan (MAT-186)
+	CreatedAt             time.Time   `json:"created_at"`
+	UpdatedAt             time.Time   `json:"updated_at"`
+}
+
+// NextAction is the read-only projection of a boxer's soonest pending
+// train-or-rest plan (MAT-186). The AI condition manager schedules these plans;
+// this DTO surfaces the one that completes first so the client can show what
+// the boxer is about to do. TrainingTypeID is null for a rest action.
+type NextAction struct {
+	Action         string    `json:"action"`           // "train" | "rest"
+	TrainingTypeID *int      `json:"training_type_id"` // null for rest
+	DurationHours  float64   `json:"duration_hours"`
+	ScheduledAt    time.Time `json:"scheduled_at"` // completion time
 }
 
 // IsOnRecovery returns true if boxer is currently in forced recovery period
