@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -38,10 +39,11 @@ const (
 
 // RecoveryService manages boxer recovery from fight injuries
 type RecoveryService struct {
-	boxerStore      *store.BoxerStore
-	consumableStore *store.ConsumableStore
-	logger          *logger.Logger
-	db              *sql.DB
+	boxerStore          *store.BoxerStore
+	consumableStore     *store.ConsumableStore
+	scheduledEventStore *store.ScheduledEventStore
+	logger              *logger.Logger
+	db                  *sql.DB
 }
 
 // NewRecoveryService creates a new RecoveryService instance
@@ -57,6 +59,81 @@ func NewRecoveryService(
 		logger:          lg,
 		db:              db,
 	}
+}
+
+// SetScheduledEventStore injects the scheduled-event store used by ScheduleRest.
+// Setter-based so the existing NewRecoveryService call sites stay unchanged.
+func (s *RecoveryService) SetScheduledEventStore(es *store.ScheduledEventStore) {
+	s.scheduledEventStore = es
+}
+
+// restEventData builds the event payload for a rest scheduled_event: the fixed
+// rest_hours key merged with any caller-supplied extra data (nil-safe).
+func (s *RecoveryService) restEventData(restHours int, extraData map[string]any) (model.EventData, error) {
+	data := map[string]any{"rest_hours": restHours}
+	for k, v := range extraData {
+		data[k] = v
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return nil, err
+	}
+	return model.EventData(raw), nil
+}
+
+// ScheduleRest creates a pending rest scheduled_event for boxerID ending at the
+// caller-supplied game-time `at`, auto-committing. This is the non-AI (player)
+// path. It never derives `at` from wall-clock time.
+func (s *RecoveryService) ScheduleRest(
+	ctx context.Context,
+	boxerID domain.BoxerID,
+	restHours int,
+	at time.Time,
+	extraData map[string]any,
+) error {
+	if s.scheduledEventStore == nil {
+		return errors.New("scheduled event store is not configured")
+	}
+	eventData, err := s.restEventData(restHours, extraData)
+	if err != nil {
+		return err
+	}
+	event := &model.ScheduledEvent{
+		BoxerID:   int(boxerID),
+		EventType: model.EventTypeRest,
+		EventTime: at,
+		Processed: false,
+		EventData: eventData,
+	}
+	return s.scheduledEventStore.Create(ctx, event)
+}
+
+// ScheduleRestTx is the transactional (AI) path: it inserts the same rest
+// scheduled_event into the caller's transaction so it commits atomically with
+// the rest of the condition decision.
+func (s *RecoveryService) ScheduleRestTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	boxerID domain.BoxerID,
+	restHours int,
+	at time.Time,
+	extraData map[string]any,
+) error {
+	if s.scheduledEventStore == nil {
+		return errors.New("scheduled event store is not configured")
+	}
+	eventData, err := s.restEventData(restHours, extraData)
+	if err != nil {
+		return err
+	}
+	event := &model.ScheduledEvent{
+		BoxerID:   int(boxerID),
+		EventType: model.EventTypeRest,
+		EventTime: at,
+		Processed: false,
+		EventData: eventData,
+	}
+	return s.scheduledEventStore.CreateTx(ctx, tx, event)
 }
 
 // CalculateRecoveryDuration determines required recovery time based on health damage

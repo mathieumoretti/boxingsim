@@ -29,6 +29,7 @@ type TrainingService struct {
 	trainingSessionStore *store.TrainingSessionStore
 	scheduledEventStore  *store.ScheduledEventStore
 	fatigueService       *FatigueService
+	recoveryService      *RecoveryService
 	progressionService   *ProgressionService
 	worldClockModel      *model.WorldClockModel
 	logger               *logger.Logger
@@ -58,6 +59,13 @@ func NewTrainingService(
 		logger:               lg,
 		db:                   db,
 	}
+}
+
+// SetRecoveryService injects the RecoveryService used by the shared rest
+// primitive (ScheduleRest). Setter-based so the existing NewTrainingService
+// call sites (including tests that don't wire a recovery service) stay unchanged.
+func (s *TrainingService) SetRecoveryService(rs *RecoveryService) {
+	s.recoveryService = rs
 }
 
 // CompleteTrainingSession completes a pending training session using database transactions.
@@ -221,33 +229,46 @@ func (s *TrainingService) CompleteTrainingSession(ctx context.Context, sessionID
 			// Calculate rest end time in game time (hours from game_time)
 			restEndTime := gameTime.Add(time.Duration(finalRestHours) * time.Hour)
 
-			// Create scheduled rest event data
-			eventData, err := json.Marshal(map[string]interface{}{
-				"rest_hours":  finalRestHours,
+			// Extra context merged on top of the shared primitive's rest_hours key.
+			extraData := map[string]any{
 				"forced_rest": needsForcedRest,
 				"training_id": session.ID,
-			})
-			if err != nil {
-				s.logger.Error("Failed to marshal rest event data: %v", err)
+			}
+
+			var scheduleErr error
+			if s.recoveryService != nil {
+				// Shared rest primitive (MAT-186): auto-commit path.
+				scheduleErr = s.recoveryService.ScheduleRest(ctx, domain.BoxerID(boxer.ID), finalRestHours, restEndTime, extraData)
 			} else {
-				restEvent := &model.ScheduledEvent{
-					BoxerID:   boxer.ID,
-					EventType: model.EventTypeRest,
-					EventTime: restEndTime,
-					EventData: eventData,
-				}
-
-				if err := s.scheduledEventStore.Create(ctx, restEvent); err != nil {
-					s.logger.Error("Failed to schedule rest event after training session %d: %v", session.ID, err)
+				// Fallback for wiring without a RecoveryService (legacy / tests).
+				eventData, merr := json.Marshal(map[string]any{
+					"rest_hours":  finalRestHours,
+					"forced_rest": needsForcedRest,
+					"training_id": session.ID,
+				})
+				if merr != nil {
+					scheduleErr = merr
 				} else {
-					s.logger.Info("Rest period scheduled for boxer ID=%d: %d hours ending at %v (forced_rest=%v)",
-						boxer.ID, finalRestHours, restEndTime, needsForcedRest)
+					restEvent := &model.ScheduledEvent{
+						BoxerID:   boxer.ID,
+						EventType: model.EventTypeRest,
+						EventTime: restEndTime,
+						EventData: eventData,
+					}
+					scheduleErr = s.scheduledEventStore.Create(ctx, restEvent)
+				}
+			}
 
-					// If forced rest needed, update boxer.ForcedRestUntil
-					if needsForcedRest {
-						if err := s.fatigueService.ScheduleForcedRestHours(ctx, domain.BoxerID(boxer.ID), finalRestHours); err != nil {
-							s.logger.Error("Failed to schedule forced rest for boxer ID=%d: %v", boxer.ID, err)
-						}
+			if scheduleErr != nil {
+				s.logger.Error("Failed to schedule rest event after training session %d: %v", session.ID, scheduleErr)
+			} else {
+				s.logger.Info("Rest period scheduled for boxer ID=%d: %d hours ending at %v (forced_rest=%v)",
+					boxer.ID, finalRestHours, restEndTime, needsForcedRest)
+
+				// If forced rest needed, update boxer.ForcedRestUntil
+				if needsForcedRest {
+					if err := s.fatigueService.ScheduleForcedRestHours(ctx, domain.BoxerID(boxer.ID), finalRestHours); err != nil {
+						s.logger.Error("Failed to schedule forced rest for boxer ID=%d: %v", boxer.ID, err)
 					}
 				}
 			}
