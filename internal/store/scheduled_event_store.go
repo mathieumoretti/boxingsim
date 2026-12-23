@@ -555,6 +555,71 @@ func (s *ScheduledEventStore) ScheduleDevelopmentNextTx(ctx context.Context, tx 
 	return err
 }
 
+// EnsureConditionEvents is the idempotent top-up for the MAT-186 condition
+// chain: every AI boxer (one with a persona) gets a pending condition event if
+// it has none pending/processing. First-fire times are staggered by boxer id
+// across the period so the wave stays inside the worker's per-tick budget.
+// Returns the number of events created.
+func (s *ScheduledEventStore) EnsureConditionEvents(ctx context.Context, now time.Time, interval time.Duration) (int64, error) {
+	if s.db == nil {
+		return 0, errors.New("database connection is nil")
+	}
+
+	intervalHours := int(interval.Hours())
+	if intervalHours < 1 {
+		intervalHours = 1
+	}
+
+	result, err := s.db.ExecContext(ctx, `
+		INSERT INTO scheduled_events (boxer_id, event_type, event_time, processed, status, created_at)
+		SELECT b.id, 'condition', $1::timestamp + make_interval(hours => mod(b.id, $2)), FALSE, 'pending', CURRENT_TIMESTAMP
+		FROM personas p
+		JOIN boxers b ON b.id = p.boxer_id
+		WHERE NOT EXISTS (
+			SELECT 1 FROM scheduled_events e
+			WHERE e.boxer_id = b.id
+			AND e.event_type = 'condition'
+			AND e.status IN ('pending', 'processing')
+		)`, now, intervalHours)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+// ScheduleConditionNextTx chains the condition cycle: inserts the next pending
+// condition event for a boxer inside the caller's transaction.
+func (s *ScheduledEventStore) ScheduleConditionNextTx(ctx context.Context, tx *sql.Tx, boxerID int, at time.Time) error {
+	if !domain.BoxerID(boxerID).IsValid() {
+		return ErrInvalidBoxerID
+	}
+
+	query := `
+		INSERT INTO scheduled_events (boxer_id, event_type, event_time, processed, status, created_at)
+		VALUES ($1, 'condition', $2, FALSE, 'pending', CURRENT_TIMESTAMP)`
+
+	_, err := tx.ExecContext(ctx, query, boxerID, at)
+	return err
+}
+
+// CreateTx inserts a new scheduled event inside the caller's transaction and
+// returns the generated ID on the event. It mirrors Create for use in multi-
+// statement transactions (e.g. the MAT-186 condition decision effect).
+func (s *ScheduledEventStore) CreateTx(ctx context.Context, tx *sql.Tx, event *model.ScheduledEvent) error {
+	query := `
+		INSERT INTO scheduled_events (
+			boxer_id, event_type, event_time, processed, status, event_data, created_at
+		) VALUES ($1, $2, $3, $4, 'pending', NULLIF($5::jsonb, '{}'::jsonb), CURRENT_TIMESTAMP)
+		RETURNING id`
+
+	err := tx.QueryRowContext(ctx, query,
+		event.BoxerID, event.EventType, event.EventTime, event.Processed, event.EventData).Scan(&event.ID)
+	if err != nil {
+		return ErrFailedToInsert
+	}
+	return nil
+}
+
 // GetByFightID retrieves scheduled events for a specific fight (for cancellation cleanup).
 func (s *ScheduledEventStore) GetByFightID(ctx context.Context, fightID domain.FightID) ([]*model.ScheduledEvent, error) {
 	if s.db == nil {
