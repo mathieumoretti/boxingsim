@@ -16,6 +16,7 @@ const (
 	SubsystemGoals             Subsystem = "goals"
 	SubsystemDecisionScoring   Subsystem = "decision_scoring"
 	SubsystemMatchmaking       Subsystem = "matchmaking"
+	SubsystemCondition         Subsystem = "condition"
 )
 
 // One algorithm version per subsystem (semver). Bumping is a deliberate
@@ -26,17 +27,18 @@ const (
 	VersionGoals             = "1.0.0"
 	VersionDecisionScoring   = "1.0.0"
 	VersionMatchmaking       = "1.0.0"
+	VersionCondition         = "1.0.0"
 )
 
 // ErrUnknownSubsystem is returned when an operation references a subsystem
 // outside the closed set.
 var ErrUnknownSubsystem = errors.New("ai: unknown subsystem")
 
-// Valid reports whether the subsystem is one of the closed set of five.
+// Valid reports whether the subsystem is one of the closed set.
 func (s Subsystem) Valid() bool {
 	switch s {
 	case SubsystemPersonaGeneration, SubsystemDevelopment, SubsystemGoals,
-		SubsystemDecisionScoring, SubsystemMatchmaking:
+		SubsystemDecisionScoring, SubsystemMatchmaking, SubsystemCondition:
 		return true
 	default:
 		return false
@@ -51,6 +53,7 @@ func AllSubsystems() []Subsystem {
 		SubsystemGoals,
 		SubsystemDecisionScoring,
 		SubsystemMatchmaking,
+		SubsystemCondition,
 	}
 }
 
@@ -68,6 +71,8 @@ func Version(s Subsystem) (string, error) {
 		return VersionDecisionScoring, nil
 	case SubsystemMatchmaking:
 		return VersionMatchmaking, nil
+	case SubsystemCondition:
+		return VersionCondition, nil
 	default:
 		return "", ErrUnknownSubsystem
 	}

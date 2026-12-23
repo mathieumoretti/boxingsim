@@ -40,13 +40,14 @@ func TestSubsystem_Valid(t *testing.T) {
 	}
 }
 
-func TestAllSubsystems_ClosedSetOfFive(t *testing.T) {
+func TestAllSubsystems_ClosedSetOfSix(t *testing.T) {
 	all := AllSubsystems()
-	if len(all) != 5 {
-		t.Fatalf("expected 5 subsystems, got %d", len(all))
+	if len(all) != 6 {
+		t.Fatalf("expected 6 subsystems, got %d", len(all))
 	}
 	want := []Subsystem{
 		"persona_generation", "development", "goals", "decision_scoring", "matchmaking",
+		"condition",
 	}
 	seen := map[Subsystem]bool{}
 	for _, s := range all {
@@ -56,5 +57,23 @@ func TestAllSubsystems_ClosedSetOfFive(t *testing.T) {
 		if !seen[w] {
 			t.Fatalf("missing subsystem %q in %v", w, all)
 		}
+	}
+}
+
+func TestConditionSubsystemIsInClosedSet(t *testing.T) {
+	if !SubsystemCondition.Valid() {
+		t.Fatal("SubsystemCondition should be valid")
+	}
+	found := false
+	for _, s := range AllSubsystems() {
+		if s == SubsystemCondition {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("AllSubsystems() must include condition")
+	}
+	if v, err := Version(SubsystemCondition); err != nil || v != "1.0.0" {
+		t.Fatalf("Version(condition) = %q, %v; want \"1.0.0\", nil", v, err)
 	}
 }
