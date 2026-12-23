@@ -130,6 +130,24 @@ func (h *condHarness) seedConditionEvent(boxerID int) *model.ScheduledEvent {
 	return ev
 }
 
+// pendingConditionEvent returns the boxer's pending 'condition' event exactly
+// as the worker reads it back from the DB. event_time is a TIMESTAMP (no-tz)
+// wall-clock column, so the returned EventTime is the same UTC wall-clock
+// representation as the 'fights.scheduled_time' that upcomingFightHours
+// compares against — passing the in-memory local-time event instead would feed
+// it an asymmetric pair no production caller ever produces.
+func (h *condHarness) pendingConditionEvent(boxerID int) *model.ScheduledEvent {
+	h.t.Helper()
+	evs, err := h.es.GetPendingByBoxerIDAndType(h.ctx, domain.BoxerID(boxerID), model.EventTypeCondition)
+	if err != nil {
+		h.t.Fatalf("get pending condition event: %v", err)
+	}
+	if len(evs) == 0 {
+		h.t.Fatalf("no pending condition event for boxer %d", boxerID)
+	}
+	return evs[0]
+}
+
 // seedPendingSession creates one pending training session (FK-valid type) for the boxer.
 func (h *condHarness) seedPendingSession(boxerID int) {
 	h.t.Helper()
@@ -150,6 +168,19 @@ func (h *condHarness) seedPendingSession(boxerID int) {
 	}
 	if err := h.ts.Create(h.ctx, sess); err != nil {
 		h.t.Fatalf("seed pending session: %v", err)
+	}
+}
+
+// seedScheduledFight inserts a real scheduled fight (boxer1/boxer2, at
+// scheduledTime). Status defaults to 'scheduled' per the fights DDL, which is
+// exactly the state upcomingFightHours matches. round 1 satisfies the min-1
+// constraint.
+func (h *condHarness) seedScheduledFight(boxer1, boxer2 int, scheduledTime time.Time) {
+	h.t.Helper()
+	fs := store.NewFightStore(h.db)
+	if _, err := fs.Create(h.ctx, domain.BoxerID(boxer1), domain.BoxerID(boxer2),
+		&scheduledTime, 1); err != nil {
+		h.t.Fatalf("seed scheduled fight: %v", err)
 	}
 }
 
@@ -299,5 +330,49 @@ func TestReprocessingIsIdempotent(t *testing.T) {
 	}
 	if got := h.countDecisionRows(h.aiID, "condition"); got != logs {
 		t.Fatalf("reprocessing added a second log row: %d -> %d", logs, got)
+	}
+}
+
+// TestNearFightBoxerIsIdle: a train-eligible AI boxer whose scheduled fight
+// falls INSIDE the fight-lead window must not be scheduled to train — the
+// near-fight gate holds it back. Pinned at the service level against a real
+// 'fights' row (status defaults to 'scheduled'). The AI boxer is seeded as
+// boxer2 of the pairing, so a regression that drops the Boxer2ID branch,
+// loosens the scheduled/in_progress status filter, or flips the lead-window
+// comparison would let the boxer train into its bout and this test would fail.
+func TestNearFightBoxerIsIdle(t *testing.T) {
+	h := buildConditionService(t)
+	// Fight in 5h; the condition event fires in 1h, so ~4h to the bout —
+	// inside the 24h lead window. AI boxer is boxer2.
+	h.seedScheduledFight(h.playerID, h.aiID, time.Now().Add(5*time.Hour).Truncate(time.Microsecond))
+	h.seedConditionEvent(h.aiID) // fires now+1h
+	// Process the event as the worker does — read back from the DB so its
+	// EventTime is the same TIMESTAMP (no-tz) wall-clock representation as
+	// the fight's scheduled_time. (An in-memory local-time event would feed
+	// upcomingFightHours an asymmetric pair it never sees in production.)
+	if err := h.svc.ProcessEvent(h.ctx, h.pendingConditionEvent(h.aiID)); err != nil {
+		t.Fatalf("ProcessEvent: %v", err)
+	}
+	if got := h.pendingSessions(h.aiID); got != 0 {
+		t.Fatalf("near-fight boxer must not train, got %d pending session(s)", got)
+	}
+	if got := h.pendingRests(h.aiID); got != 0 {
+		t.Fatalf("well-conditioned near-fight boxer should idle, not rest; got %d rest(s)", got)
+	}
+}
+
+// TestNearFightBoundaryAllowsTraining: the same well-conditioned AI boxer with
+// its scheduled fight OUTSIDE the lead window (3 days out) is free to train.
+// Inverse of TestNearFightBoxerIsIdle — pins the >= FightLeadHours boundary so
+// the near-fight gate holds back only *inside* the window, not always.
+func TestNearFightBoundaryAllowsTraining(t *testing.T) {
+	h := buildConditionService(t)
+	h.seedScheduledFight(h.aiID, h.playerID, time.Now().Add(72*time.Hour).Truncate(time.Microsecond))
+	h.seedConditionEvent(h.aiID)                                                       // fires now+1h → 71h to the bout, outside the window
+	if err := h.svc.ProcessEvent(h.ctx, h.pendingConditionEvent(h.aiID)); err != nil { // worker-parity event
+		t.Fatalf("ProcessEvent: %v", err)
+	}
+	if got := h.pendingSessions(h.aiID); got != 1 {
+		t.Fatalf("out-of-window boxer should train exactly once, got %d pending session(s)", got)
 	}
 }
