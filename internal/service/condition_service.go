@@ -16,6 +16,23 @@ import (
 	"github.com/mormm/boxing/internal/store"
 )
 
+// filterTrainableTypeIDs returns the IDs of training types that would grow at
+// least one of the boxer's current stats. A type whose every targeted stat is
+// already at the 100 cap yields no gain, so it is dropped — the AI trains what
+// is left and Idles when nothing is left (R5 balance).
+func filterTrainableTypeIDs(types []*model.TrainingType, str, def, agi float64) []int {
+	ids := make([]int, 0, len(types))
+	for _, tt := range types {
+		eff := tt.StrengthGainFactor*statGainMultiplier(str) +
+			tt.DefenseGainFactor*statGainMultiplier(def) +
+			tt.AgilityGainFactor*statGainMultiplier(agi)
+		if eff > 1e-9 {
+			ids = append(ids, tt.ID)
+		}
+	}
+	return ids
+}
+
 // errConditionSkipped is returned when a condition decision for this event was
 // already recorded (crash-recovery reprocessing) so the caller logs + no-ops
 // without re-applying the effect or re-chaining.
@@ -119,10 +136,7 @@ func (s *ConditionService) ProcessEvent(ctx context.Context, event *model.Schedu
 	if err != nil {
 		return fmt.Errorf("condition: fetch training types: %w", err)
 	}
-	typeIDs := make([]int, 0, len(types))
-	for _, tt := range types {
-		typeIDs = append(typeIDs, tt.ID)
-	}
+	typeIDs := filterTrainableTypeIDs(types, boxer.Strength, boxer.Defense, boxer.Agility)
 
 	goals, err := s.goalStore.GetActive(ctx, event.BoxerID)
 	if err != nil {
