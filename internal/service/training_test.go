@@ -778,8 +778,10 @@ func TestTrainingServiceClampsMaxedStat(t *testing.T) {
 		t.Fatalf("create training type: %v", err)
 	}
 
-	b := &model.Boxer{UserID: userID, Name: "Maxed", Energy: 100.0, Health: 100.0,
-		Strength: 100.0, Defense: 0, Agility: 0, Level: 1}
+	b := &model.Boxer{
+		UserID: userID, Name: "Maxed", Energy: 100.0, Health: 100.0,
+		Strength: 100.0, Defense: 0, Agility: 0, Level: 1,
+	}
 	if err := boxerStore.Create(ctx, b); err != nil {
 		t.Fatalf("create boxer: %v", err)
 	}
@@ -847,8 +849,10 @@ func TestTrainingServiceCancelsUnpayableSession(t *testing.T) {
 		t.Fatalf("create training type: %v", err)
 	}
 
-	b := &model.Boxer{UserID: userID, Name: "Unpayable", Energy: 100.0, Health: 100.0,
-		Strength: 50.0, Defense: 50.0, Agility: 50.0, Level: 1}
+	b := &model.Boxer{
+		UserID: userID, Name: "Unpayable", Energy: 100.0, Health: 100.0,
+		Strength: 50.0, Defense: 50.0, Agility: 50.0, Level: 1,
+	}
 	if err := boxerStore.Create(ctx, b); err != nil {
 		t.Fatalf("create boxer: %v", err)
 	}
