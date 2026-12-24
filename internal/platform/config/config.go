@@ -19,6 +19,7 @@ type Config struct {
 	Events      EventsConfig      `mapstructure:"events"`
 	Development DevelopmentConfig `mapstructure:"development"`
 	Goals       GoalsConfig       `mapstructure:"goals"`
+	Condition   ConditionConfig   `mapstructure:"condition"`
 	WorldEvents WorldEventsConfig `mapstructure:"world_events"`
 	Snapshot    SnapshotConfig    `mapstructure:"snapshot"`
 }
@@ -34,6 +35,18 @@ type GoalsConfig struct {
 	MaxAgeDays int `mapstructure:"max_age_days"` // Max age of an active goal in game days (default: 30)
 	MaxActive  int `mapstructure:"max_active"`   // Max simultaneous active goals per boxer (default: 3)
 	MinActive  int `mapstructure:"min_active"`   // Min active goals; re-select below this (default: 1)
+}
+
+// ConditionConfig holds the AI condition-manager engine settings (MAT-186): the
+// bounds and cadence of autonomous train/rest/idle decisions. Zero-valued
+// fields fall back to the defaults in applyDefaults.
+type ConditionConfig struct {
+	IntervalHours    int     `mapstructure:"interval_hours"`     // Condition tick cadence in game hours (default: 12)
+	MaxTrainHours    float64 `mapstructure:"max_train_hours"`    // Upper bound on a single training session (default: 8)
+	MinRestHours     int     `mapstructure:"min_rest_hours"`     // Lower bound on a rest period (default: 4)
+	MaxRestHours     int     `mapstructure:"max_rest_hours"`     // Upper bound on a rest period (default: 24)
+	TrainEnergyFloor float64 `mapstructure:"train_energy_floor"` // Min energy to still train (default: 30)
+	FightLeadHours   float64 `mapstructure:"fight_lead_hours"`   // Min lead time before a fight to still train (default: 24)
 }
 
 // WorldEventsConfig holds the world event importance rule table (MAT-181,
@@ -239,6 +252,26 @@ func applyDefaults(cfg *Config) {
 	}
 	if cfg.Goals.MinActive == 0 {
 		cfg.Goals.MinActive = 1 // Re-select when below 1 active goal
+	}
+
+	// AI condition-manager defaults (MAT-186)
+	if cfg.Condition.IntervalHours == 0 {
+		cfg.Condition.IntervalHours = 12 // Condition tick every 12 game hours
+	}
+	if cfg.Condition.MaxTrainHours == 0 {
+		cfg.Condition.MaxTrainHours = 8.0 // At most an 8-hour training session
+	}
+	if cfg.Condition.MinRestHours == 0 {
+		cfg.Condition.MinRestHours = 4 // Rest at least 4 game hours
+	}
+	if cfg.Condition.MaxRestHours == 0 {
+		cfg.Condition.MaxRestHours = 24 // Rest at most 24 game hours
+	}
+	if cfg.Condition.TrainEnergyFloor == 0 {
+		cfg.Condition.TrainEnergyFloor = 30.0 // Won't train below 30 energy
+	}
+	if cfg.Condition.FightLeadHours == 0 {
+		cfg.Condition.FightLeadHours = 24.0 // Won't train within 24h of a fight
 	}
 
 	// Snapshot defaults (MAT-45)

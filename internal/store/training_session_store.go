@@ -389,6 +389,32 @@ func (s *TrainingSessionStore) Create(ctx context.Context, session *model.Traini
 	return err
 }
 
+// CreateTx inserts a new pending training session inside the caller's
+// transaction and returns the generated ID on the session. It mirrors Create
+// for use in multi-statement transactions (e.g. the MAT-186 condition decision
+// effect).
+func (s *TrainingSessionStore) CreateTx(ctx context.Context, tx *sql.Tx, session *model.TrainingSession) error {
+	query := `
+		INSERT INTO training_sessions (
+			boxer_id, training_type_id, scheduled_event_id,
+			duration_hours, planned_strength_gain, planned_defense_gain,
+			planned_agility_gain, status, scheduled_completion_time, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9, $10)
+		RETURNING id`
+
+	now := time.Now()
+	session.CreatedAt = now
+	session.UpdatedAt = now
+	session.Status = model.TrainingSessionPending
+
+	err := tx.QueryRowContext(ctx, query,
+		session.BoxerID, session.TrainingTypeID, session.ScheduledEventID,
+		session.DurationHours, session.PlannedStrengthGain, session.PlannedDefenseGain,
+		session.PlannedAgilityGain, session.ScheduledCompletionTime, now, now).Scan(&session.ID)
+
+	return err
+}
+
 // UpdateStatus updates the status of a training session (e.g., to completed or cancelled)
 func (s *TrainingSessionStore) UpdateStatus(ctx context.Context, id domain.TrainingSessionID, status model.TrainingSessionStatus) error {
 	if s.db == nil {

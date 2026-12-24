@@ -16,12 +16,20 @@ import (
 
 // BoxerHandler handles boxer-related HTTP requests
 type BoxerHandler struct {
-	boxerStore          *store.BoxerStore
-	scheduledEventStore *store.ScheduledEventStore
-	personaStore        *store.PersonaStore // nil-safe: if nil, persona stays null
-	goalStore           *store.GoalStore    // nil-safe: if nil, active_goals stays empty
-	db                  *sql.DB             // nil-safe: if nil, currentAge falls back to stored age
-	goalMaxAge          time.Duration       // 0 = no max-age filter on active goals
+	boxerStore           *store.BoxerStore
+	scheduledEventStore  *store.ScheduledEventStore
+	personaStore         *store.PersonaStore         // nil-safe: if nil, persona stays null
+	goalStore            *store.GoalStore            // nil-safe: if nil, active_goals stays empty
+	db                   *sql.DB                     // nil-safe: if nil, currentAge falls back to stored age
+	goalMaxAge           time.Duration               // 0 = no max-age filter on active goals
+	trainingSessionStore *store.TrainingSessionStore // nil-safe: if nil, next_action omits training plans
+}
+
+// SetTrainingSessionStore injects the training-session store (MAT-186). Nil-safe:
+// leaving it unset simply drops training plans from the next_action projection,
+// so existing NewBoxerHandler call sites that don't set it stay unchanged.
+func (h *BoxerHandler) SetTrainingSessionStore(ts *store.TrainingSessionStore) {
+	h.trainingSessionStore = ts
 }
 
 func NewBoxerHandler(boxerStore *store.BoxerStore, scheduledEventStore *store.ScheduledEventStore,
@@ -72,16 +80,16 @@ func (h *BoxerHandler) enrichBoxerResponse(ctx context.Context, boxer *model.Box
 
 	now := time.Now()
 
-	// Check for active rest events (MAT-89, MAT-96)
-	// If there's any unprocessed rest event, the boxer is currently resting
+	// Pending rest events drive both HasActiveRest/NextAvailableTraining
+	// (MAT-89/MAT-96) and the read-only next_action projection (MAT-186). A
+	// fetch error degrades to "no rest", matching the prior err==nil guard.
+	var pendingRest []*model.ScheduledEvent
 	if h.scheduledEventStore != nil {
-		pendingRest, err := h.scheduledEventStore.GetPendingByBoxerIDAndType(ctx, domain.BoxerID(boxer.ID), model.EventTypeRest)
-		if err == nil && len(pendingRest) > 0 {
-			response.HasActiveRest = true
-			if len(pendingRest) > 0 {
-				response.NextAvailableTraining = &pendingRest[0].EventTime
-			}
-		}
+		pendingRest, _ = h.scheduledEventStore.GetPendingByBoxerIDAndType(ctx, domain.BoxerID(boxer.ID), model.EventTypeRest)
+	}
+	if len(pendingRest) > 0 {
+		response.HasActiveRest = true
+		response.NextAvailableTraining = &pendingRest[0].EventTime
 	}
 
 	// Override with forced rest if applicable (more restrictive)
@@ -116,7 +124,73 @@ func (h *BoxerHandler) enrichBoxerResponse(ctx context.Context, boxer *model.Box
 		response.ActiveGoals = []model.Goal{}
 	}
 
+	// Read-only next_action (MAT-186): the boxer's soonest pending train-or-rest
+	// plan, whichever completes first. Nil when nothing is scheduled. A missing
+	// store or a fetch error degrades to fewer plans and never breaks GetBoxer.
+	var pendingSessions []model.TrainingSession
+	if h.trainingSessionStore != nil {
+		if ps, err := h.trainingSessionStore.GetPendingByBoxerID(ctx, domain.BoxerID(boxer.ID)); err == nil {
+			pendingSessions = make([]model.TrainingSession, 0, len(ps))
+			for _, s := range ps {
+				if s != nil {
+					pendingSessions = append(pendingSessions, *s)
+				}
+			}
+		}
+	}
+	pendingRestValues := make([]model.ScheduledEvent, 0, len(pendingRest))
+	for _, e := range pendingRest {
+		if e != nil {
+			pendingRestValues = append(pendingRestValues, *e)
+		}
+	}
+	response.NextAction = nextActionFromPlans(pendingSessions, pendingRestValues)
+
 	return response, nil
+}
+
+// restHoursFromEventData reads the rest duration (hours) out of a rest event's
+// payload. A missing key (or an empty/malformed payload, which ToMap degrades
+// to a nil map) yields 0 rather than an error.
+func restHoursFromEventData(d model.EventData) float64 {
+	if v, ok := d.ToMap()["rest_hours"].(float64); ok {
+		return v
+	}
+	return 0
+}
+
+// nextActionFromPlans projects a boxer's soonest pending train-or-rest plan
+// (MAT-186). Among pending training sessions (completing at
+// ScheduledCompletionTime) and pending rest events (firing at EventTime), the
+// one with the earliest time wins. A rest action carries a nil TrainingTypeID;
+// with no pending plan at all the result is nil.
+func nextActionFromPlans(sessions []model.TrainingSession, restEvents []model.ScheduledEvent) *model.NextAction {
+	var best *model.NextAction
+	consider := func(na *model.NextAction) {
+		if best == nil || na.ScheduledAt.Before(best.ScheduledAt) {
+			best = na
+		}
+	}
+	for _, s := range sessions {
+		if s.Status != model.TrainingSessionPending || s.ScheduledCompletionTime == nil {
+			continue
+		}
+		id := s.TrainingTypeID
+		consider(&model.NextAction{
+			Action: "train", TrainingTypeID: &id,
+			DurationHours: s.DurationHours, ScheduledAt: *s.ScheduledCompletionTime,
+		})
+	}
+	for _, e := range restEvents {
+		if e.EventTime.IsZero() {
+			continue
+		}
+		consider(&model.NextAction{
+			Action: "rest", TrainingTypeID: nil,
+			DurationHours: restHoursFromEventData(e.EventData), ScheduledAt: e.EventTime,
+		})
+	}
+	return best
 }
 
 // activeGoals returns the boxer's active career goals (MAT-184), fresh-filtered

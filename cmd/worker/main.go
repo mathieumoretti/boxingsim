@@ -134,9 +134,11 @@ func main() {
 
 	// MAT-153: Initialize recovery service for post-fight recovery scheduling
 	recoveryService := service.NewRecoveryService(boxerStore, consumableStore, lg, db.DB)
+	recoveryService.SetScheduledEventStore(eventStore) // MAT-186: shared rest primitive
 
 	// Initialize training service (for MAT-74)
 	trainingService := service.NewTrainingService(boxerStore, trainingTypeStore, trainingSessionStore, eventStore, fatigueService, progressionService, worldClock, lg, db.DB)
+	trainingService.SetRecoveryService(recoveryService) // MAT-186: reuse shared rest primitive
 
 	// Initialize fight service (for MAT-99)
 	fightSvc := fight.NewFightService(fightStore, boxerStore, cfg, boxerSvc, eventStore)
@@ -206,10 +208,20 @@ func main() {
 		store.NewGoalStore(db.DB), time.Duration(cfg.Goals.MaxAgeDays)*24*time.Hour,
 		cfg.Goals.MinActive, cfg.Goals.MaxActive, *lg)
 
+	// MAT-186: Initialize condition service for autonomous AI train/rest/idle decisions
+	conditionService := service.NewConditionService(
+		db.DB, boxerStore, store.NewPersonaStore(db.DB), eventStore,
+		trainingSessionStore, trainingTypeStore, fightStore, store.NewGoalStore(db.DB),
+		recoveryService,
+		time.Duration(cfg.Condition.IntervalHours)*time.Hour,
+		cfg.Condition.MaxTrainHours, cfg.Condition.MinRestHours, cfg.Condition.MaxRestHours,
+		cfg.Condition.TrainEnergyFloor, cfg.Condition.FightLeadHours, *lg)
+
 	// Initialize event processor (for scheduled events)
 	eventProcessor := service.NewEventProcessor(eventStore, boxerStore, fightSvc, fatigueService, recoveryService, *lg) // MAT-154: Inject recovery service for health restoration
 	eventProcessor.SetDevelopmentService(developmentService)                                                            // MAT-183
 	eventProcessor.SetGoalService(goalService)                                                                          // MAT-184
+	eventProcessor.SetConditionService(conditionService)                                                                // MAT-186
 	goalService.SetWorldEvents(worldEventStore)                                                                         // MAT-181
 	goalService.SetNewsEmitter(newsEmitter)                                                                             // MAT-192
 
@@ -223,7 +235,7 @@ func main() {
 
 	// Start the worker loop with configurable poll interval
 	pollInterval := time.Duration(cfg.Worker.PollIntervalMS) * time.Millisecond
-	startWorkerLoop(ctx, db, worldClock, eventStore, eventProcessor, trainingService, developmentService, lg, pollInterval)
+	startWorkerLoop(ctx, db, worldClock, eventStore, eventProcessor, trainingService, developmentService, conditionService, lg, pollInterval)
 
 	lg.Info("World worker shutdown complete")
 }
@@ -244,6 +256,7 @@ func startWorkerLoop(
 	eventProcessor *service.EventProcessor,
 	trainingService *service.TrainingService,
 	developmentService *service.DevelopmentService,
+	conditionService *service.ConditionService,
 	lg *logger.Logger,
 	pollInterval time.Duration,
 ) {
@@ -282,6 +295,16 @@ func startWorkerLoop(
 					lg.Warn("Failed to ensure development events", "error", serr.Error())
 				} else if created > 0 {
 					lg.Info("Scheduled development events", "created", created, "game_time", gameTime.Format("2006-01-02 15:04:05"))
+				}
+			}
+
+			// MAT-186: top up the AI condition chain (idempotent; drives the
+			// autonomous train/rest/idle ticks for AI boxers)
+			if conditionService != nil {
+				if created, serr := conditionService.EnsureEvents(ctx, gameTime); serr != nil {
+					lg.Warn("Failed to ensure condition events", "error", serr.Error())
+				} else if created > 0 {
+					lg.Info("Scheduled condition events", "created", created, "game_time", gameTime.Format("2006-01-02 15:04:05"))
 				}
 			}
 

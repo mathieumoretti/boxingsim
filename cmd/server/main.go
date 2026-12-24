@@ -125,6 +125,7 @@ func main() {
 
 	if dbConn != nil {
 		boxerHandler = handler.NewBoxerHandler(boxerStore, scheduledEventStore, store.NewPersonaStore(dbConn.DB), store.NewGoalStore(dbConn.DB), dbConn.DB, time.Duration(cfg.Goals.MaxAgeDays)*24*time.Hour)
+		boxerHandler.SetTrainingSessionStore(trainingSessionStore) // MAT-186: read-only next_action projection
 		trainingHandler = handler.NewTrainingHandler(
 			boxerStore,
 			trainingTypeStore,

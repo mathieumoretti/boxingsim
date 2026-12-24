@@ -41,6 +41,14 @@ goals:                        # AI career goals (MAT-184)
   max_active: 3               # Max simultaneous active goals per boxer
   min_active: 1               # Re-select when active set drops below this
 
+condition:                    # AI condition manager (MAT-186)
+  interval_hours: 12          # Autonomous train/rest/idle decision cadence (game hours)
+  max_train_hours: 8.0        # Upper bound on a single training session (hours)
+  min_rest_hours: 4           # Lower bound on a rest period (hours)
+  max_rest_hours: 24          # Upper bound on a rest period (hours)
+  train_energy_floor: 30.0    # Won't train below this energy level
+  fight_lead_hours: 24.0      # Won't train within this many hours of a scheduled fight
+
 world_events:                 # World event importance rule table (MAT-181, ADR-010 §7)
   upset_min_rank_gap: 3       # A win by a boxer ranked 3+ places lower is a major upset
   rank_movement_top_n: 10     # Entering/leaving the top 10 is a major rank movement
