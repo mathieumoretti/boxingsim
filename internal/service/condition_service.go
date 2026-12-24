@@ -33,6 +33,21 @@ func filterTrainableTypeIDs(types []*model.TrainingType, str, def, agi float64) 
 	return ids
 }
 
+// affordableTrainHours caps a planned training duration to what the boxer can
+// pay in energy, and reports whether the result is long enough to be worth
+// scheduling. ok=false means the boxer cannot afford even a minimum one-hour
+// session, so the tick should Idle instead (R5 affordability gate).
+func affordableTrainHours(energy float64, costPerHour int, planHours float64) (float64, bool) {
+	if costPerHour <= 0 {
+		return planHours, true
+	}
+	hours := planHours
+	if cap := energy / float64(costPerHour); hours > cap {
+		hours = cap
+	}
+	return hours, hours >= 1.0
+}
+
 // errConditionSkipped is returned when a condition decision for this event was
 // already recorded (crash-recovery reprocessing) so the caller logs + no-ops
 // without re-applying the effect or re-chaining.
@@ -180,6 +195,24 @@ func (s *ConditionService) ProcessEvent(ctx context.Context, event *model.Schedu
 		plan = condition.Plan{Action: condition.ActionIdle}
 	}
 
+	// Affordability: a session must never cost more energy than the boxer has, or
+	// it could never complete (R5). Cap the planned hours to what the boxer can
+	// pay; drop the plan to Idle if that leaves under an hour of training.
+	var trainType *model.TrainingType
+	if plan.Action == condition.ActionTrain {
+		tt, terr := s.trainingTypeStore.GetByID(ctx, domain.TrainingTypeID(plan.TrainingTypeID))
+		if terr != nil {
+			return fmt.Errorf("condition: fetch training type %d: %w", plan.TrainingTypeID, terr)
+		}
+		trainType = tt
+		hours, ok := affordableTrainHours(boxer.Energy, tt.EnergyCost, plan.TrainHours)
+		if !ok {
+			plan = condition.Plan{Action: condition.ActionIdle}
+		} else {
+			plan.TrainHours = hours
+		}
+	}
+
 	// (4) the decision log entry (pure inputs + the chosen plan). event_id is the
 	// idempotency anchor matched by RecordedForTx on reprocessing.
 	rec := ai.DecisionRecord{
@@ -223,18 +256,14 @@ func (s *ConditionService) ProcessEvent(ctx context.Context, event *model.Schedu
 		}
 		switch plan.Action {
 		case condition.ActionTrain:
-			tt, terr := s.trainingTypeStore.GetByID(ctx, domain.TrainingTypeID(plan.TrainingTypeID))
-			if terr != nil {
-				return fmt.Errorf("condition: fetch training type %d: %w", plan.TrainingTypeID, terr)
-			}
 			completion := at.Add(time.Duration(plan.TrainHours * float64(time.Hour)))
 			session := &model.TrainingSession{
 				BoxerID:                 event.BoxerID,
 				TrainingTypeID:          plan.TrainingTypeID,
 				DurationHours:           plan.TrainHours,
-				PlannedStrengthGain:     tt.StrengthGainFactor * plan.TrainHours,
-				PlannedDefenseGain:      tt.DefenseGainFactor * plan.TrainHours,
-				PlannedAgilityGain:      tt.AgilityGainFactor * plan.TrainHours,
+				PlannedStrengthGain:     trainType.StrengthGainFactor * plan.TrainHours,
+				PlannedDefenseGain:      trainType.DefenseGainFactor * plan.TrainHours,
+				PlannedAgilityGain:      trainType.AgilityGainFactor * plan.TrainHours,
 				ScheduledCompletionTime: &completion,
 				Status:                  model.TrainingSessionPending,
 			}
