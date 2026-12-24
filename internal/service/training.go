@@ -149,25 +149,35 @@ func (s *TrainingService) CompleteTrainingSession(ctx context.Context, sessionID
 		// Check for level up
 		levelsGained := s.progressionService.ApplyLevelUp(boxer)
 		if levelsGained > 0 {
-			s.logger.Info("Boxer ID=%d gained %d level(s) after training session %d",
-				boxer.ID, levelsGained, session.ID)
+			s.logger.Info("Boxer gained level(s) after training",
+				"boxer_id", boxer.ID, "levels_gained", levelsGained, "session_id", session.ID)
 		}
 
-		s.logger.Info("Training completed: session_id=%d boxer_id=%d energy_cost=%.1f str_gain=%.2f(.3f) def_gain=%.2f(/.3f) agi_gain=%.2f(/.3f) xp_gained=%.0f fatigue_mult=%.2f",
-			session.ID, boxer.ID, energyCost,
-			effectiveGains.Strength, session.PlannedStrengthGain,
-			effectiveGains.Defense, session.PlannedDefenseGain,
-			effectiveGains.Agility, session.PlannedAgilityGain,
-			effectiveGains.XP, effectiveGains.FatigueMultiplier)
+		s.logger.Info("Training completed",
+			"session_id", session.ID,
+			"boxer_id", boxer.ID,
+			"energy_cost", energyCost,
+			"str_gain", effectiveGains.Strength,
+			"str_planned", session.PlannedStrengthGain,
+			"def_gain", effectiveGains.Defense,
+			"def_planned", session.PlannedDefenseGain,
+			"agi_gain", effectiveGains.Agility,
+			"agi_planned", session.PlannedAgilityGain,
+			"xp_gained", effectiveGains.XP,
+			"fatigue_mult", effectiveGains.FatigueMultiplier)
 	} else {
 		// Fallback to linear gains if progression service not available
 		boxer.Strength += session.PlannedStrengthGain
 		boxer.Defense += session.PlannedDefenseGain
 		boxer.Agility += session.PlannedAgilityGain
 
-		s.logger.Info("Training completed (no progression): session_id=%d boxer_id=%d energy_cost=%.1f str_gain=%.2f def_gain=%.2f agi_gain=%.2f",
-			session.ID, boxer.ID, energyCost,
-			session.PlannedStrengthGain, session.PlannedDefenseGain, session.PlannedAgilityGain)
+		s.logger.Info("Training completed (no progression)",
+			"session_id", session.ID,
+			"boxer_id", boxer.ID,
+			"energy_cost", energyCost,
+			"str_gain", session.PlannedStrengthGain,
+			"def_gain", session.PlannedDefenseGain,
+			"agi_gain", session.PlannedAgilityGain)
 	}
 
 	// Ensure energy doesn't go negative (safety check)
@@ -195,7 +205,7 @@ func (s *TrainingService) CompleteTrainingSession(ctx context.Context, sessionID
 	if s.fatigueService != nil {
 		fatigueIncrease := s.fatigueService.CalculateFatigueIncrease(session.DurationHours)
 		if err := s.fatigueService.ApplyFatigueIncrease(ctx, domain.BoxerID(boxer.ID), fatigueIncrease); err != nil {
-			s.logger.Error("Failed to apply fatigue after training session %d: %v", sessionID, err)
+			s.logger.Error("Failed to apply fatigue after training", "session_id", sessionID, "error", err)
 			// Note: Training was completed but fatigue not tracked; log and continue
 		}
 	}
@@ -206,7 +216,7 @@ func (s *TrainingService) CompleteTrainingSession(ctx context.Context, sessionID
 		// Get updated boxer state after fatigue increase
 		updatedBoxer, err := s.boxerStore.GetByID(ctx, domain.BoxerID(boxer.ID))
 		if err != nil {
-			s.logger.Error("Failed to fetch boxer for rest scheduling: %v", err)
+			s.logger.Error("Failed to fetch boxer for rest scheduling", "error", err)
 			// Don't fail training completion due to rest scheduling
 		} else {
 			// Calculate rest duration in hours: ceil(duration/2) with fatigue multiplier
@@ -222,7 +232,7 @@ func (s *TrainingService) CompleteTrainingSession(ctx context.Context, sessionID
 			// not real time - this allows the worker to find and process them correctly
 			gameTime, err := s.worldClockModel.GetCurrentGameTime(ctx, s.db)
 			if err != nil {
-				s.logger.Warn("Failed to get current game time for rest scheduling, using real time: %v", err)
+				s.logger.Warn("Failed to get current game time for rest scheduling, using real time", "error", err)
 				gameTime = time.Now()
 			}
 
@@ -260,24 +270,31 @@ func (s *TrainingService) CompleteTrainingSession(ctx context.Context, sessionID
 			}
 
 			if scheduleErr != nil {
-				s.logger.Error("Failed to schedule rest event after training session %d: %v", session.ID, scheduleErr)
+				s.logger.Error("Failed to schedule rest event after training", "session_id", session.ID, "error", scheduleErr)
 			} else {
-				s.logger.Info("Rest period scheduled for boxer ID=%d: %d hours ending at %v (forced_rest=%v)",
-					boxer.ID, finalRestHours, restEndTime, needsForcedRest)
+				s.logger.Info("Rest period scheduled",
+					"boxer_id", boxer.ID,
+					"rest_hours", finalRestHours,
+					"rest_end", restEndTime,
+					"forced_rest", needsForcedRest)
 
 				// If forced rest needed, update boxer.ForcedRestUntil
 				if needsForcedRest {
 					if err := s.fatigueService.ScheduleForcedRestHours(ctx, domain.BoxerID(boxer.ID), finalRestHours); err != nil {
-						s.logger.Error("Failed to schedule forced rest for boxer ID=%d: %v", boxer.ID, err)
+						s.logger.Error("Failed to schedule forced rest", "boxer_id", boxer.ID, "error", err)
 					}
 				}
 			}
 		}
 	}
 
-	s.logger.Info("Training completed: session_id=%d boxer_id=%d energy_cost=%.1f strength_gain=%.2f defense_gain=%.2f agility_gain=%.2f",
-		session.ID, boxer.ID, energyCost,
-		session.PlannedStrengthGain, session.PlannedDefenseGain, session.PlannedAgilityGain)
+	s.logger.Info("Training completed",
+		"session_id", session.ID,
+		"boxer_id", boxer.ID,
+		"energy_cost", energyCost,
+		"strength_gain", session.PlannedStrengthGain,
+		"defense_gain", session.PlannedDefenseGain,
+		"agility_gain", session.PlannedAgilityGain)
 
 	return nil
 }
@@ -292,7 +309,7 @@ func (s *TrainingService) CompleteAllDueTrainingSessions(ctx context.Context, db
 	// Get current game time to check which sessions are due
 	gameTime, err := s.worldClockModel.GetCurrentGameTime(ctx, db)
 	if err != nil {
-		s.logger.Warn("Failed to get current game time, using real time: %v", err)
+		s.logger.Warn("Failed to get current game time, using real time", "error", err)
 		gameTime = time.Now()
 	}
 
@@ -306,7 +323,7 @@ func (s *TrainingService) CompleteAllDueTrainingSessions(ctx context.Context, db
 		return 0, 0, nil
 	}
 
-	s.logger.Info("Checking %d pending training sessions (game_time=%v)", len(sessions), gameTime.Format("2006-01-02 15:04:05"))
+	s.logger.Info("Checking pending training sessions", "count", len(sessions), "game_time", gameTime.Format("2006-01-02 15:04:05"))
 
 	var completedCount int
 	var failedCount int
@@ -317,7 +334,7 @@ func (s *TrainingService) CompleteAllDueTrainingSessions(ctx context.Context, db
 		if session.ScheduledCompletionTime == nil || session.ScheduledCompletionTime.Before(gameTime) || session.ScheduledCompletionTime.Equal(gameTime) {
 			// Session is due - complete it
 			if err := s.CompleteTrainingSession(ctx, session.ID); err != nil {
-				s.logger.Error("Failed to complete training session ID=%d: %v", session.ID, err)
+				s.logger.Error("Failed to complete training session", "session_id", session.ID, "error", err)
 				failedCount++
 			} else {
 				completedCount++
@@ -329,7 +346,7 @@ func (s *TrainingService) CompleteAllDueTrainingSessions(ctx context.Context, db
 	}
 
 	if completedCount > 0 {
-		s.logger.Info("Completed %d training sessions, %d failed, %d not due yet", completedCount, failedCount, notDueCount)
+		s.logger.Info("Completed training sessions", "completed", completedCount, "failed", failedCount, "not_due", notDueCount)
 	}
 
 	return completedCount, failedCount, nil
@@ -348,14 +365,14 @@ func (s *TrainingService) CompleteTrainingForBoxer(ctx context.Context, boxerID 
 		return 0, 0, nil
 	}
 
-	s.logger.Info("Processing %d pending training sessions for boxer ID=%d", len(sessions), boxerID)
+	s.logger.Info("Processing pending training sessions", "count", len(sessions), "boxer_id", boxerID)
 
 	var completedCount int
 	var failedCount int
 
 	for _, session := range sessions {
 		if err := s.CompleteTrainingSession(ctx, session.ID); err != nil {
-			s.logger.Error("Failed to complete training session ID=%d for boxer %d: %v", session.ID, boxerID, err)
+			s.logger.Error("Failed to complete training session", "session_id", session.ID, "boxer_id", boxerID, "error", err)
 			failedCount++
 		} else {
 			completedCount++
@@ -363,7 +380,7 @@ func (s *TrainingService) CompleteTrainingForBoxer(ctx context.Context, boxerID 
 	}
 
 	if completedCount > 0 {
-		s.logger.Info("Completed %d training sessions for boxer ID=%d, %d failed", completedCount, boxerID, failedCount)
+		s.logger.Info("Completed training sessions for boxer", "completed", completedCount, "boxer_id", boxerID, "failed", failedCount)
 	}
 
 	return completedCount, failedCount, nil
@@ -383,7 +400,7 @@ func (s *TrainingService) CreateTrainingSession(
 	// Get current game time from world clock to calculate scheduled completion time
 	gameTime, err := s.worldClockModel.GetCurrentGameTime(ctx, s.db)
 	if err != nil {
-		s.logger.Warn("Failed to get current game time, using real time: %v", err)
+		s.logger.Warn("Failed to get current game time, using real time", "error", err)
 		gameTime = time.Now()
 	}
 
@@ -405,8 +422,11 @@ func (s *TrainingService) CreateTrainingSession(
 		return nil, fmt.Errorf("failed to create training session: %w", err)
 	}
 
-	s.logger.Info("Training session created: id=%d boxer_id=%d duration=%.1fh completion_time=%v",
-		session.ID, boxerID, durationHours, completionTime)
+	s.logger.Info("Training session created",
+		"id", session.ID,
+		"boxer_id", boxerID,
+		"duration_hours", durationHours,
+		"completion_time", completionTime)
 
 	return session, nil
 }

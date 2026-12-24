@@ -16,7 +16,7 @@ func NewDashboardHandler() *DashboardHandler {
 // GetDashboard renders the dashboard page
 func (h *DashboardHandler) GetDashboard(w http.ResponseWriter, r *http.Request) {
 	logger := logger.New("dashboard")
-	logger.Info("GetDashboard endpoint called - Method: %s, URL: %s", r.Method, r.URL.Path)
+	logger.Info("GetDashboard endpoint called", "method", r.Method, "url", r.URL.Path)
 
 	// In a real implementation, this would render the dashboard page
 	// For now we'll return a simple JSON response for testing purposes

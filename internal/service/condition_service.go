@@ -103,7 +103,7 @@ func (s *ConditionService) ProcessEvent(ctx context.Context, event *model.Schedu
 	persona, err := s.personaStore.GetByBoxerID(ctx, event.BoxerID)
 	if err != nil {
 		if errors.Is(err, store.ErrPersonaNotFound) {
-			s.logger.Info("condition: boxer %d has no persona (not AI); skipping", event.BoxerID)
+			s.logger.Info("condition: boxer has no persona (not AI); skipping", "boxer_id", event.BoxerID)
 			return nil
 		}
 		return fmt.Errorf("condition: fetch persona %d: %w", event.BoxerID, err)
@@ -238,13 +238,13 @@ func (s *ConditionService) ProcessEvent(ctx context.Context, event *model.Schedu
 	})
 	if recordErr != nil {
 		if errors.Is(recordErr, errConditionSkipped) {
-			s.logger.Info("condition: decision for boxer %d (event %d) already recorded; skipping", event.BoxerID, event.ID)
+			s.logger.Info("condition: decision already recorded; skipping", "boxer_id", event.BoxerID, "event_id", event.ID)
 			return nil
 		}
 		return fmt.Errorf("condition: %w", recordErr)
 	}
 
-	s.logger.Debug("condition: boxer %d → %s (event %d)", event.BoxerID, actionName(plan.Action), event.ID)
+	s.logger.Debug("condition: decision made", "boxer_id", event.BoxerID, "action", actionName(plan.Action), "event_id", event.ID)
 	return nil
 }
 
@@ -253,7 +253,7 @@ func (s *ConditionService) ProcessEvent(ctx context.Context, event *model.Schedu
 func (s *ConditionService) upcomingFightHours(ctx context.Context, boxerID domain.BoxerID, now time.Time) float64 {
 	fights, err := s.fightStore.GetByBoxer(ctx, boxerID, 50)
 	if err != nil {
-		s.logger.Debug("condition: fetch fights for %d: %v", boxerID, err)
+		s.logger.Debug("condition: fetch fights failed", "boxer_id", boxerID, "error", err)
 		return -1
 	}
 	best := -1.0

@@ -145,8 +145,11 @@ func (s *ProgressionService) ApplyLevelUp(boxer *model.Boxer) int {
 		if boxer.Experience >= nextLevelThreshold {
 			boxer.Level++
 			levelsGained++
-			s.logger.Info("Boxer ID=%d leveled up to level %d (XP: %.0f / %.0f)",
-				boxer.ID, boxer.Level, boxer.Experience, nextLevelThreshold)
+			s.logger.Info("Boxer leveled up",
+				"boxer_id", boxer.ID,
+				"level", boxer.Level,
+				"xp", boxer.Experience,
+				"threshold", nextLevelThreshold)
 		} else {
 			break
 		}
