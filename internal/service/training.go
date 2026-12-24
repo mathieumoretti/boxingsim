@@ -336,6 +336,18 @@ func (s *TrainingService) CompleteAllDueTrainingSessions(ctx context.Context, db
 		if session.ScheduledCompletionTime == nil || session.ScheduledCompletionTime.Before(gameTime) || session.ScheduledCompletionTime.Equal(gameTime) {
 			// Session is due - complete it
 			if err := s.CompleteTrainingSession(ctx, session.ID); err != nil {
+				if errors.Is(err, ErrInsufficientEnergy) {
+					// Unpayable: the session costs more energy than the boxer has, so
+					// it can never complete. Cancel it instead of retrying on every
+					// poll (R5 zombie fix).
+					if cerr := s.trainingSessionStore.MarkAsCancelled(ctx, domain.TrainingSessionID(session.ID)); cerr != nil {
+						s.logger.Error("Failed to cancel unpayable training session", "session_id", session.ID, "error", cerr)
+						failedCount++
+					} else {
+						s.logger.Info("Cancelled unpayable training session (insufficient energy)", "session_id", session.ID, "boxer_id", session.BoxerID)
+					}
+					continue
+				}
 				s.logger.Error("Failed to complete training session", "session_id", session.ID, "error", err)
 				failedCount++
 			} else {
