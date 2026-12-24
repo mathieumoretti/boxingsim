@@ -735,3 +735,73 @@ func TestTrainingServiceCompleteTrainingForBoxer(t *testing.T) {
 		}
 	})
 }
+
+// TestTrainingServiceClampsMaxedStat pins the R5 crash fix: a boxer at exactly
+// 100 in a stat must be able to complete a strength-gaining session without
+// overflowing past the [0,100] DB cap (chk_boxer_*).
+func TestTrainingServiceClampsMaxedStat(t *testing.T) {
+	testDB, cleanup := db.FreshDatabaseWithMigrations(t, "training_service_clamp", true)
+	if testDB == nil {
+		t.Skip("FreshDatabase returned nil - PostgreSQL not available")
+	}
+	defer func() {
+		if cleanup != nil {
+			cleanup()
+		}
+	}()
+	ctx := context.Background()
+
+	boxerStore := store.NewBoxerStore(testDB)
+	trainingTypeStore := store.NewTrainingTypeStore(testDB)
+	trainingSessionStore := store.NewTrainingSessionStore(testDB)
+	eventStore := store.NewScheduledEventStore(testDB)
+	testLogger := logger.New("training_clamp_test")
+	fatigueSvc := NewFatigueService(boxerStore, testLogger)
+	progressionSvc := NewProgressionService(testLogger)
+	trainingSvc := NewTrainingService(boxerStore, trainingTypeStore, trainingSessionStore,
+		eventStore, fatigueSvc, progressionSvc, &model.WorldClockModel{}, testLogger, testDB)
+
+	// user + training type (strength, gain 1.0, cost 5/h)
+	var userID int
+	if err := testDB.QueryRowContext(ctx,
+		`INSERT INTO users (username,email,hashed_password,created_at,updated_at)
+		 VALUES ($1,$2,$3,NOW(),NOW()) RETURNING id`,
+		"clampuser", "clamp@example.com", "hashed").Scan(&userID); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	var typeID int
+	if err := testDB.QueryRowContext(ctx,
+		`INSERT INTO training_types (name,description,strength_gain_factor,defense_gain_factor,
+		 agility_gain_factor,energy_cost,created_at,updated_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,NOW(),NOW()) RETURNING id`,
+		"clamp_strength", "t", 1.0, 0.0, 0.0, 5).Scan(&typeID); err != nil {
+		t.Fatalf("create training type: %v", err)
+	}
+
+	b := &model.Boxer{UserID: userID, Name: "Maxed", Energy: 100.0, Health: 100.0,
+		Strength: 100.0, Defense: 0, Agility: 0, Level: 1}
+	if err := boxerStore.Create(ctx, b); err != nil {
+		t.Fatalf("create boxer: %v", err)
+	}
+	var sessionID int
+	if err := testDB.QueryRowContext(ctx,
+		`INSERT INTO training_sessions (boxer_id,training_type_id,duration_hours,
+		 planned_strength_gain,planned_defense_gain,planned_agility_gain,status,
+		 scheduled_completion_time,created_at,updated_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,'pending',NOW() - INTERVAL '1 hour',NOW(),NOW())
+		 RETURNING id`,
+		b.ID, typeID, 8.0, 8.0, 0.0, 0.0).Scan(&sessionID); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	if err := trainingSvc.CompleteTrainingSession(ctx, sessionID); err != nil {
+		t.Fatalf("CompleteTrainingSession at maxed stat should succeed, got: %v", err)
+	}
+	after, err := boxerStore.GetByID(ctx, domain.BoxerID(b.ID))
+	if err != nil {
+		t.Fatalf("refetch boxer: %v", err)
+	}
+	if after.Strength != 100.0 {
+		t.Fatalf("Strength = %v, want 100.0 (clamped at the cap)", after.Strength)
+	}
+}

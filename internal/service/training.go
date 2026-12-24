@@ -9,6 +9,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/mormm/boxing/internal/development"
 	"github.com/mormm/boxing/internal/domain"
 	"github.com/mormm/boxing/internal/model"
 	"github.com/mormm/boxing/internal/platform/logger"
@@ -138,10 +139,11 @@ func (s *TrainingService) CompleteTrainingSession(ctx context.Context, sessionID
 			session.DurationHours,
 		)
 
-		// Apply effective stat gains
-		boxer.Strength += effectiveGains.Strength
-		boxer.Defense += effectiveGains.Defense
-		boxer.Agility += effectiveGains.Agility
+		// Apply effective stat gains (clamped to [0,100] so a maxed stat
+		// cannot overflow past the chk_boxer_* cap on completion)
+		boxer.Strength = development.ClampStat(boxer.Strength, effectiveGains.Strength)
+		boxer.Defense = development.ClampStat(boxer.Defense, effectiveGains.Defense)
+		boxer.Agility = development.ClampStat(boxer.Agility, effectiveGains.Agility)
 
 		// Add experience points
 		boxer.Experience += effectiveGains.XP
@@ -167,9 +169,9 @@ func (s *TrainingService) CompleteTrainingSession(ctx context.Context, sessionID
 			"fatigue_mult", effectiveGains.FatigueMultiplier)
 	} else {
 		// Fallback to linear gains if progression service not available
-		boxer.Strength += session.PlannedStrengthGain
-		boxer.Defense += session.PlannedDefenseGain
-		boxer.Agility += session.PlannedAgilityGain
+		boxer.Strength = development.ClampStat(boxer.Strength, session.PlannedStrengthGain)
+		boxer.Defense = development.ClampStat(boxer.Defense, session.PlannedDefenseGain)
+		boxer.Agility = development.ClampStat(boxer.Agility, session.PlannedAgilityGain)
 
 		s.logger.Info("Training completed (no progression)",
 			"session_id", session.ID,
