@@ -98,7 +98,7 @@ func (w *WorldClockModel) initializeDefaultAnchors(ctx context.Context, db *sql.
 		return nil, err
 	}
 
-	w.logger.Info("Initialized world clock with defaults: game_anchor=%v, speed_factor=%.1f", wc.GameAnchor, wc.SpeedFactor)
+	w.logger.Info("Initialized world clock with defaults", "game_anchor", wc.GameAnchor, "speed_factor", wc.SpeedFactor)
 	return wc, nil
 }
 
@@ -257,7 +257,7 @@ func (w *WorldClockModel) SetSpeedFactor(ctx context.Context, db *sql.DB, newSpe
 		return err
 	}
 
-	w.logger.Info("World clock speed changed: %.1f -> %.1f", oldSpeedFactor, newSpeed)
+	w.logger.Info("World clock speed changed", "from", oldSpeedFactor, "to", newSpeed)
 	return tx.Commit()
 }
 

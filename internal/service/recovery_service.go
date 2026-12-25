@@ -172,8 +172,11 @@ func (s *RecoveryService) ScheduleForcedRecovery(ctx context.Context, boxerID do
 		return fmt.Errorf("failed to schedule forced recovery for boxer %d: %w", boxerID, err)
 	}
 
-	s.logger.Info("Forced recovery scheduled for boxer ID=%d: health lost=%.1f, recovery hours=%d, until=%s",
-		boxerID, healthLost, recoveryHours, forcedRecoveryUntil.Format(time.RFC3339))
+	s.logger.Info("Forced recovery scheduled",
+		"boxer_id", boxerID,
+		"health_lost", healthLost,
+		"recovery_hours", recoveryHours,
+		"until", forcedRecoveryUntil.Format(time.RFC3339))
 
 	return nil
 }
@@ -189,7 +192,7 @@ func (s *RecoveryService) ClearForcedRecovery(ctx context.Context, boxerID domai
 	}
 
 	if boxer.ForcedRecoveryUntil == nil {
-		s.logger.Debug("No forced recovery active for boxer ID=%d", boxerID)
+		s.logger.Debug("No forced recovery active", "boxer_id", boxerID)
 		return nil
 	}
 
@@ -200,7 +203,7 @@ func (s *RecoveryService) ClearForcedRecovery(ctx context.Context, boxerID domai
 		return fmt.Errorf("failed to clear forced recovery for boxer %d: %w", boxerID, err)
 	}
 
-	s.logger.Info("Forced recovery cleared for boxer ID=%d", boxerID)
+	s.logger.Info("Forced recovery cleared", "boxer_id", boxerID)
 	return nil
 }
 
@@ -251,12 +254,12 @@ func (s *RecoveryService) ApplyHealthRestoration(ctx context.Context, boxerID do
 		return fmt.Errorf("failed to restore health for boxer %d: %w", boxerID, err)
 	}
 
-	s.logger.Info("Health restored for boxer ID=%d: %.1f→%.1f (+%.1f)", boxerID, oldHealth, newHealth, healthRestore)
+	s.logger.Info("Health restored", "boxer_id", boxerID, "from", oldHealth, "to", newHealth, "restored", healthRestore)
 
 	// Clear forced recovery if completed and health is sufficient
 	if s.IsOnForcedRecovery(boxer, time.Now()) && newHealth >= MinHealthToFight {
 		if err := s.ClearForcedRecovery(ctx, boxerID); err != nil {
-			s.logger.Warn("Failed to clear forced recovery for boxer ID=%d: %v", boxerID, err)
+			s.logger.Warn("Failed to clear forced recovery", "boxer_id", boxerID, "error", err)
 		}
 	}
 
@@ -296,8 +299,12 @@ func (s *RecoveryService) ApplyConsumable(ctx context.Context, boxerID domain.Bo
 		return fmt.Errorf("failed to apply consumable effects for boxer %d: %w", boxerID, err)
 	}
 
-	s.logger.Info("Consumable '%s' applied for boxer ID=%d: health %.1f→%.1f, energy %.1f→%.1f, fatigue %.2f→%.2f",
-		consumable.Name, boxerID, oldHealth, boxer.Health, oldEnergy, boxer.Energy, oldFatigue, boxer.FatigueScore)
+	s.logger.Info("Consumable applied",
+		"name", consumable.Name,
+		"boxer_id", boxerID,
+		"health_from", oldHealth, "health_to", boxer.Health,
+		"energy_from", oldEnergy, "energy_to", boxer.Energy,
+		"fatigue_from", oldFatigue, "fatigue_to", boxer.FatigueScore)
 
 	return nil
 }

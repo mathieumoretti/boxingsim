@@ -33,7 +33,7 @@ func AuthMiddleware(next http.Handler) http.Handler {
 		// Verify the token
 		cfg, err := config.Load()
 		if err != nil {
-			logger.Error("Failed to load configuration: %v", err)
+			logger.Error("Failed to load configuration", "error", err)
 			http.Error(w, "Internal server error", http.StatusInternalServerError)
 			return
 		}
@@ -41,7 +41,7 @@ func AuthMiddleware(next http.Handler) http.Handler {
 
 		_, err = authService.VerifyToken(tokenString)
 		if err != nil {
-			logger.Error("Invalid token: %v", err)
+			logger.Error("Invalid token", "error", err)
 			http.Error(w, "Invalid token", http.StatusUnauthorized)
 			return
 		}

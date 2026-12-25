@@ -134,7 +134,7 @@ func (s *FatigueService) ApplyFatigueIncrease(ctx context.Context, boxerID domai
 	// Clamp to maximum
 	if newFatigue > MaxFatigueScore {
 		newFatigue = MaxFatigueScore
-		s.logger.Warn("Fatigue clamped to max for boxer ID=%d: was %.2f+%.2f", boxerID, boxer.FatigueScore, increase)
+		s.logger.Warn("Fatigue clamped to max", "boxer_id", boxerID, "was", boxer.FatigueScore, "increase", increase)
 	}
 
 	boxer.FatigueScore = newFatigue
@@ -143,11 +143,11 @@ func (s *FatigueService) ApplyFatigueIncrease(ctx context.Context, boxerID domai
 		return fmt.Errorf("failed to update fatigue for boxer %d: %w", boxerID, err)
 	}
 
-	s.logger.Info("Fatigue increased for boxer ID=%d: %.2f → %.2f (+%.2f)", boxerID, boxer.FatigueScore-increase, boxer.FatigueScore, increase)
+	s.logger.Info("Fatigue increased", "boxer_id", boxerID, "from", boxer.FatigueScore-increase, "to", boxer.FatigueScore, "increase", increase)
 
 	// Check if boxer reached exhaustion threshold
 	if newFatigue >= ExhaustionThreshold {
-		s.logger.Warn("Boxer ID=%d reached exhaustion threshold (%.2f >= %.2f)", boxerID, newFatigue, ExhaustionThreshold)
+		s.logger.Warn("Boxer reached exhaustion threshold", "boxer_id", boxerID, "fatigue", newFatigue, "threshold", ExhaustionThreshold)
 	}
 
 	return nil
@@ -177,7 +177,7 @@ func (s *FatigueService) ReduceFatigue(ctx context.Context, boxerID domain.Boxer
 		return fmt.Errorf("failed to update fatigue for boxer %d: %w", boxerID, err)
 	}
 
-	s.logger.Info("Fatigue reduced for boxer ID=%d: %.2f → %.2f (-%.2f)", boxerID, oldFatigue, newFatigue, reduction)
+	s.logger.Info("Fatigue reduced", "boxer_id", boxerID, "from", oldFatigue, "to", newFatigue, "reduction", reduction)
 	return nil
 }
 
@@ -205,7 +205,7 @@ func (s *FatigueService) ScheduleForcedRest(ctx context.Context, boxerID domain.
 		return fmt.Errorf("failed to schedule forced rest for boxer %d: %w", boxerID, err)
 	}
 
-	s.logger.Info("Forced rest scheduled for boxer ID=%d: until %s (%d days)", boxerID, forcedRestUntil.Format(time.RFC3339), durationDays)
+	s.logger.Info("Forced rest scheduled (days)", "boxer_id", boxerID, "until", forcedRestUntil.Format(time.RFC3339), "days", durationDays)
 	return nil
 }
 
@@ -231,7 +231,7 @@ func (s *FatigueService) ScheduleForcedRestHours(ctx context.Context, boxerID do
 		return fmt.Errorf("failed to schedule forced rest for boxer %d: %w", boxerID, err)
 	}
 
-	s.logger.Info("Forced rest scheduled for boxer ID=%d: until %s (%d hours)", boxerID, forcedRestUntil.Format(time.RFC3339), durationHours)
+	s.logger.Info("Forced rest scheduled (hours)", "boxer_id", boxerID, "until", forcedRestUntil.Format(time.RFC3339), "hours", durationHours)
 	return nil
 }
 
@@ -246,7 +246,7 @@ func (s *FatigueService) ClearForcedRest(ctx context.Context, boxerID domain.Box
 	}
 
 	if boxer.ForcedRestUntil == nil {
-		s.logger.Debug("No forced rest active for boxer ID=%d", boxerID)
+		s.logger.Debug("No forced rest active", "boxer_id", boxerID)
 		return nil
 	}
 
@@ -256,7 +256,7 @@ func (s *FatigueService) ClearForcedRest(ctx context.Context, boxerID domain.Box
 		return fmt.Errorf("failed to clear forced rest for boxer %d: %w", boxerID, err)
 	}
 
-	s.logger.Info("Forced rest cleared for boxer ID=%d", boxerID)
+	s.logger.Info("Forced rest cleared", "boxer_id", boxerID)
 	return nil
 }
 
@@ -351,8 +351,12 @@ func (s *FatigueService) ApplyRecovery(ctx context.Context, boxerID domain.Boxer
 		newDefense = oldDefense * decayFactor
 		newAgility = oldAgility * decayFactor
 
-		s.logger.Info("Stat decay applied for boxer ID=%d after %d hour rest: strength %.2f→%.2f, defense %.2f→%.2f, agility %.2f→%.2f",
-			boxerID, restHours, oldStrength, newStrength, oldDefense, newDefense, oldAgility, newAgility)
+		s.logger.Info("Stat decay applied after rest",
+			"boxer_id", boxerID,
+			"rest_hours", restHours,
+			"strength_from", oldStrength, "strength_to", newStrength,
+			"defense_from", oldDefense, "defense_to", newDefense,
+			"agility_from", oldAgility, "agility_to", newAgility)
 	} else {
 		newStrength = oldStrength
 		newDefense = oldDefense
@@ -371,13 +375,18 @@ func (s *FatigueService) ApplyRecovery(ctx context.Context, boxerID domain.Boxer
 		return fmt.Errorf("failed to update boxer %d after recovery: %w", boxerID, err)
 	}
 
-	s.logger.Info("Recovery applied for boxer ID=%d (%d hours): energy %.1f→%.1f, fatigue %.2f→%.2f (-%.1f), stat_decay=%.1f%%",
-		boxerID, restHours, oldEnergy, newEnergy, oldFatigue, newFatigue, benefits.FatigueReduction, benefits.StatDecayRisk)
+	s.logger.Info("Recovery applied",
+		"boxer_id", boxerID,
+		"rest_hours", restHours,
+		"energy_from", oldEnergy, "energy_to", newEnergy,
+		"fatigue_from", oldFatigue, "fatigue_to", newFatigue,
+		"fatigue_reduction", benefits.FatigueReduction,
+		"stat_decay_pct", benefits.StatDecayRisk)
 
 	// Check if forced rest period should be cleared
 	if s.IsOnForcedRest(boxer) && boxer.FatigueScore < ExhaustionThreshold {
 		if err := s.ClearForcedRest(ctx, boxerID); err != nil {
-			s.logger.Warn("Failed to clear forced rest for boxer ID=%d: %v", boxerID, err)
+			s.logger.Warn("Failed to clear forced rest", "boxer_id", boxerID, "error", err)
 		}
 	}
 

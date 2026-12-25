@@ -16,6 +16,38 @@ import (
 	"github.com/mormm/boxing/internal/store"
 )
 
+// filterTrainableTypeIDs returns the IDs of training types that would grow at
+// least one of the boxer's current stats. A type whose every targeted stat is
+// already at the 100 cap yields no gain, so it is dropped — the AI trains what
+// is left and Idles when nothing is left (R5 balance).
+func filterTrainableTypeIDs(types []*model.TrainingType, str, def, agi float64) []int {
+	ids := make([]int, 0, len(types))
+	for _, tt := range types {
+		eff := tt.StrengthGainFactor*statGainMultiplier(str) +
+			tt.DefenseGainFactor*statGainMultiplier(def) +
+			tt.AgilityGainFactor*statGainMultiplier(agi)
+		if eff > 1e-9 {
+			ids = append(ids, tt.ID)
+		}
+	}
+	return ids
+}
+
+// affordableTrainHours caps a planned training duration to what the boxer can
+// pay in energy, and reports whether the result is long enough to be worth
+// scheduling. ok=false means the boxer cannot afford even a minimum one-hour
+// session, so the tick should Idle instead (R5 affordability gate).
+func affordableTrainHours(energy float64, costPerHour int, planHours float64) (float64, bool) {
+	if costPerHour <= 0 {
+		return planHours, true
+	}
+	hours := planHours
+	if cap := energy / float64(costPerHour); hours > cap {
+		hours = cap
+	}
+	return hours, hours >= 1.0
+}
+
 // errConditionSkipped is returned when a condition decision for this event was
 // already recorded (crash-recovery reprocessing) so the caller logs + no-ops
 // without re-applying the effect or re-chaining.
@@ -103,7 +135,7 @@ func (s *ConditionService) ProcessEvent(ctx context.Context, event *model.Schedu
 	persona, err := s.personaStore.GetByBoxerID(ctx, event.BoxerID)
 	if err != nil {
 		if errors.Is(err, store.ErrPersonaNotFound) {
-			s.logger.Info("condition: boxer %d has no persona (not AI); skipping", event.BoxerID)
+			s.logger.Info("condition: boxer has no persona (not AI); skipping", "boxer_id", event.BoxerID)
 			return nil
 		}
 		return fmt.Errorf("condition: fetch persona %d: %w", event.BoxerID, err)
@@ -119,10 +151,7 @@ func (s *ConditionService) ProcessEvent(ctx context.Context, event *model.Schedu
 	if err != nil {
 		return fmt.Errorf("condition: fetch training types: %w", err)
 	}
-	typeIDs := make([]int, 0, len(types))
-	for _, tt := range types {
-		typeIDs = append(typeIDs, tt.ID)
-	}
+	typeIDs := filterTrainableTypeIDs(types, boxer.Strength, boxer.Defense, boxer.Agility)
 
 	goals, err := s.goalStore.GetActive(ctx, event.BoxerID)
 	if err != nil {
@@ -164,6 +193,24 @@ func (s *ConditionService) ProcessEvent(ctx context.Context, event *model.Schedu
 	plan := condition.Evaluate(in)
 	if len(pendingSessions) > 0 || len(pendingRest) > 0 {
 		plan = condition.Plan{Action: condition.ActionIdle}
+	}
+
+	// Affordability: a session must never cost more energy than the boxer has, or
+	// it could never complete (R5). Cap the planned hours to what the boxer can
+	// pay; drop the plan to Idle if that leaves under an hour of training.
+	var trainType *model.TrainingType
+	if plan.Action == condition.ActionTrain {
+		tt, terr := s.trainingTypeStore.GetByID(ctx, domain.TrainingTypeID(plan.TrainingTypeID))
+		if terr != nil {
+			return fmt.Errorf("condition: fetch training type %d: %w", plan.TrainingTypeID, terr)
+		}
+		trainType = tt
+		hours, ok := affordableTrainHours(boxer.Energy, tt.EnergyCost, plan.TrainHours)
+		if !ok {
+			plan = condition.Plan{Action: condition.ActionIdle}
+		} else {
+			plan.TrainHours = hours
+		}
 	}
 
 	// (4) the decision log entry (pure inputs + the chosen plan). event_id is the
@@ -209,18 +256,14 @@ func (s *ConditionService) ProcessEvent(ctx context.Context, event *model.Schedu
 		}
 		switch plan.Action {
 		case condition.ActionTrain:
-			tt, terr := s.trainingTypeStore.GetByID(ctx, domain.TrainingTypeID(plan.TrainingTypeID))
-			if terr != nil {
-				return fmt.Errorf("condition: fetch training type %d: %w", plan.TrainingTypeID, terr)
-			}
 			completion := at.Add(time.Duration(plan.TrainHours * float64(time.Hour)))
 			session := &model.TrainingSession{
 				BoxerID:                 event.BoxerID,
 				TrainingTypeID:          plan.TrainingTypeID,
 				DurationHours:           plan.TrainHours,
-				PlannedStrengthGain:     tt.StrengthGainFactor * plan.TrainHours,
-				PlannedDefenseGain:      tt.DefenseGainFactor * plan.TrainHours,
-				PlannedAgilityGain:      tt.AgilityGainFactor * plan.TrainHours,
+				PlannedStrengthGain:     trainType.StrengthGainFactor * plan.TrainHours,
+				PlannedDefenseGain:      trainType.DefenseGainFactor * plan.TrainHours,
+				PlannedAgilityGain:      trainType.AgilityGainFactor * plan.TrainHours,
 				ScheduledCompletionTime: &completion,
 				Status:                  model.TrainingSessionPending,
 			}
@@ -238,13 +281,13 @@ func (s *ConditionService) ProcessEvent(ctx context.Context, event *model.Schedu
 	})
 	if recordErr != nil {
 		if errors.Is(recordErr, errConditionSkipped) {
-			s.logger.Info("condition: decision for boxer %d (event %d) already recorded; skipping", event.BoxerID, event.ID)
+			s.logger.Info("condition: decision already recorded; skipping", "boxer_id", event.BoxerID, "event_id", event.ID)
 			return nil
 		}
 		return fmt.Errorf("condition: %w", recordErr)
 	}
 
-	s.logger.Debug("condition: boxer %d → %s (event %d)", event.BoxerID, actionName(plan.Action), event.ID)
+	s.logger.Debug("condition: decision made", "boxer_id", event.BoxerID, "action", actionName(plan.Action), "event_id", event.ID)
 	return nil
 }
 
@@ -253,7 +296,7 @@ func (s *ConditionService) ProcessEvent(ctx context.Context, event *model.Schedu
 func (s *ConditionService) upcomingFightHours(ctx context.Context, boxerID domain.BoxerID, now time.Time) float64 {
 	fights, err := s.fightStore.GetByBoxer(ctx, boxerID, 50)
 	if err != nil {
-		s.logger.Debug("condition: fetch fights for %d: %v", boxerID, err)
+		s.logger.Debug("condition: fetch fights failed", "boxer_id", boxerID, "error", err)
 		return -1
 	}
 	best := -1.0

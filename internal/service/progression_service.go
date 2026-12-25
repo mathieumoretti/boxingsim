@@ -10,14 +10,6 @@ import (
 // ProgressionService handles stat progression calculations with diminishing returns
 // and fatigue-based effectiveness modifiers (MAT-22).
 const (
-	// DiminishingReturnsDivider controls the curve of stat diminishing returns.
-	// Formula: multiplier = 1 / (1 + current_stat / DiminishingReturnsDivider)
-	// At stat=0: multiplier = 1.0 (100% effectiveness)
-	// At stat=50: multiplier = 0.67 (33% reduction)
-	// At stat=100: multiplier = 0.50 (50% reduction)
-	// At stat=200: multiplier = 0.33 (67% reduction)
-	DiminishingReturnsDivider = 100.0
-
 	// FatigueEffectivenessDivider controls how fatigue reduces training effectiveness.
 	// Formula: multiplier = max(MinFatigueMultiplier, 1.0 - (fatigue_score / FatigueEffectivenessDivider))
 	// At fatigue=0: multiplier = 1.0 (100% effectiveness)
@@ -73,10 +65,25 @@ func NewProgressionService(lg *logger.Logger) *ProgressionService {
 	}
 }
 
+// statGainMultiplier is the diminishing-returns curve for a single stat: the
+// fraction of base gain a stat retains at a given level. Full at 0, and
+// asymptotically hard as it approaches the 100 cap — a stat at the cap gains
+// nothing, so 100 stays the best-in-world ceiling (R5 balance).
+func statGainMultiplier(currentStat float64) float64 {
+	headroom := (100.0 - currentStat) / 100.0
+	if headroom < 0 {
+		headroom = 0
+	}
+	if headroom > 1 {
+		headroom = 1
+	}
+	return headroom * headroom
+}
+
 // CalculateDiminishingReturns returns the multiplier based on current stat value.
 // Higher stats progress slower to prevent runaway power scaling.
 func (s *ProgressionService) CalculateDiminishingReturns(currentStat float64) float64 {
-	return 1.0 / (1.0 + currentStat/DiminishingReturnsDivider)
+	return statGainMultiplier(currentStat)
 }
 
 // CalculateFatigueEffectiveness returns the effectiveness multiplier based on fatigue score.
@@ -145,8 +152,11 @@ func (s *ProgressionService) ApplyLevelUp(boxer *model.Boxer) int {
 		if boxer.Experience >= nextLevelThreshold {
 			boxer.Level++
 			levelsGained++
-			s.logger.Info("Boxer ID=%d leveled up to level %d (XP: %.0f / %.0f)",
-				boxer.ID, boxer.Level, boxer.Experience, nextLevelThreshold)
+			s.logger.Info("Boxer leveled up",
+				"boxer_id", boxer.ID,
+				"level", boxer.Level,
+				"xp", boxer.Experience,
+				"threshold", nextLevelThreshold)
 		} else {
 			break
 		}
