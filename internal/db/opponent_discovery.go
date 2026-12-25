@@ -161,6 +161,9 @@ func buildOpponentQuery(filter OpponentFilter, boxerLevel int) (string, []interf
 	// Exclude the requesting boxer
 	whereClauses = append(whereClauses, "b.id != "+boxerIDParam)
 
+	// Exclude retired boxers (MAT-187)
+	whereClauses = append(whereClauses, "b.retired_at IS NULL")
+
 	// Exclude player-owned boxers (same user_id)
 	if filter.ExcludeOwned {
 		whereClauses = append(whereClauses, "b.user_id != (SELECT user_id FROM boxers WHERE id = "+boxerIDParam+")")
@@ -221,7 +224,7 @@ func buildOpponentQuery(filter OpponentFilter, boxerLevel int) (string, []interf
 				CASE WHEN wins + losses + draws > 0 THEN wins::float / (wins + losses + draws)::float ELSE 0 END DESC
 		`
 	} else {
-		query += "ORDER BY ABS(b.level - " + boxerLevelParam + ") ASC, b.level DESC"
+		query += " ORDER BY ABS(b.level - " + boxerLevelParam + ") ASC, b.level DESC"
 	}
 
 	// Add limit
