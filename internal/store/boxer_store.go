@@ -234,7 +234,7 @@ func (s *BoxerStore) GetByUserID(ctx context.Context, userID domain.UserID) ([]*
 			&boxer.Health, &boxer.Energy, &boxer.Strength, &boxer.Defense, &boxer.Agility,
 			&boxer.Experience, &boxer.Level, &boxer.FatigueScore, &boxer.ForcedRestUntil,
 			&boxer.Wins, &boxer.Losses, &boxer.Draws, &boxer.Knockouts, &boxer.KnockdownsSuffered,
-			&boxer.CreatedAt, &boxer.UpdatedAt, &boxer.Age, &ageAsOf,
+			&boxer.CreatedAt, &boxer.UpdatedAt, &boxer.Age, &ageAsOf, &retiredAt,
 		)
 		if err != nil {
 			return nil, err
