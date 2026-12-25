@@ -61,6 +61,17 @@ func ClassifyStage(age, level, totalFights int) CareerStage {
 	return StageContender
 }
 
+// Valid reports whether s is one of the five recognized career stages.
+// The empty string and any misspelled or upper-cased value are invalid.
+func (s CareerStage) Valid() bool {
+	switch s {
+	case StageRookie, StageRising, StageContender, StageEstablished, StageVeteran:
+		return true
+	default:
+		return false
+	}
+}
+
 // AgeAt returns a boxer's age at time now, derived from the age recorded at
 // asOf. It advances the recorded age by the whole number of years (using
 // 365.25-day years) that have elapsed between asOf and now, then clamps the

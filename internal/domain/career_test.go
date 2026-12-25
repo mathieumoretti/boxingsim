@@ -67,3 +67,16 @@ func TestAgeAt(t *testing.T) {
 		})
 	}
 }
+
+func TestCareerStage_Valid(t *testing.T) {
+	for _, s := range []CareerStage{StageRookie, StageRising, StageContender, StageEstablished, StageVeteran} {
+		if !s.Valid() {
+			t.Fatalf("%s should be valid", s)
+		}
+	}
+	for _, bad := range []CareerStage{"", "legend", "ROOKIE"} {
+		if bad.Valid() {
+			t.Fatalf("%q should be invalid", bad)
+		}
+	}
+}

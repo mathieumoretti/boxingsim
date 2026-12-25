@@ -463,3 +463,30 @@ func contains(s, substr string) bool {
 	return len(s) >= len(substr) && (s == substr || len(substr) == 0 ||
 		(len(s) > 0 && (s[:len(substr)] == substr || contains(s[1:], substr))))
 }
+
+func TestPagination_Slice(t *testing.T) {
+	items := []int{1, 2, 3, 4, 5}
+	p := Pagination{Page: 2, Limit: 2}
+	page, hasNext := Slice[int](p, items)
+	if len(page) != 2 || page[0] != 3 || page[1] != 4 {
+		t.Fatalf("page = %v", page)
+	}
+	if !hasNext {
+		t.Fatal("want hasNext")
+	}
+
+	p = Pagination{Page: 3, Limit: 2}
+	page, hasNext = Slice[int](p, items)
+	if len(page) != 1 || page[0] != 5 {
+		t.Fatalf("page = %v", page)
+	}
+	if hasNext {
+		t.Fatal("last page must not have next")
+	}
+
+	// Empty input yields an empty (non-nil, JSON-stable as []) page, no next.
+	page, hasNext = Slice[int](Pagination{Page: 1, Limit: 2}, nil)
+	if len(page) != 0 || hasNext {
+		t.Fatal("empty input must give empty page, no next")
+	}
+}
