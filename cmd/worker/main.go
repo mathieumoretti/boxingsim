@@ -225,6 +225,15 @@ func main() {
 	goalService.SetWorldEvents(worldEventStore)                                                                         // MAT-181
 	goalService.SetNewsEmitter(newsEmitter)                                                                             // MAT-192
 
+	// MAT-187: Initialize retirement service for AI career termination (age /
+	// losing-streak / achieved retirement goal / burnout).
+	retirementService := service.NewRetirementService(
+		db.DB, boxerStore, store.NewPersonaStore(db.DB), fightStore, store.NewGoalStore(db.DB),
+		rankingsStore, eventStore, eventRules, *lg)
+	eventProcessor.SetRetirementService(retirementService) // MAT-187
+	retirementService.SetWorldEvents(worldEventStore)      // MAT-181
+	retirementService.SetNewsEmitter(newsEmitter)          // MAT-192
+
 	// MAT-143: Initialize cleanup service for old failed events
 	cleanupService := service.NewEventCleanupService(eventStore, fightStore, cfg.Events.Cleanup, lg)
 

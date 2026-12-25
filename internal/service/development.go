@@ -86,6 +86,15 @@ func (s *DevelopmentService) ProcessEvent(ctx context.Context, event *model.Sche
 		return fmt.Errorf("failed to fetch boxer %d: %w", event.BoxerID, err)
 	}
 
+	// MAT-187 defensive skip: a boxer that retired (retired_at set) must not
+	// gain development, even if a development event reaches this path (e.g. it
+	// was already in flight when retirement was applied on another anchor).
+	if boxer.RetiredAt != nil {
+		s.logger.Info("Development event for retired boxer, skipping",
+			"event_id", event.ID, "boxer_id", event.BoxerID)
+		return nil
+	}
+
 	at := event.EventTime
 	var ageAsOf time.Time
 	if boxer.AgeAsOf != nil {

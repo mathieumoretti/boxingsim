@@ -12,7 +12,10 @@ import (
 	"github.com/mormm/boxing/internal/model"
 )
 
-var ErrInvalidBoxerID = errors.New("invalid boxer ID")
+var (
+	ErrInvalidBoxerID      = errors.New("invalid boxer ID")
+	ErrBoxerAlreadyRetired = errors.New("store: boxer already retired")
+)
 
 // BoxerStore implements the BoxerRepository interface
 type BoxerStore struct {
@@ -75,20 +78,21 @@ func (s *BoxerStore) GetByID(ctx context.Context, id domain.BoxerID) (*model.Box
 		       experience, level, fatigue_score, forced_rest_until,
 		       forced_recovery_until, next_available_at,
 		       wins, losses, draws, knockouts, knockdowns_suffered,
-		       created_at, updated_at, age, age_as_of
+		       created_at, updated_at, age, age_as_of, retired_at
 		FROM boxers WHERE id = $1`
 
 	row := s.db.QueryRowContext(ctx, query, int(id))
 
 	boxer := &model.Boxer{}
 	var ageAsOf sql.NullTime
+	var retiredAt sql.NullTime
 	err := row.Scan(
 		&boxer.ID, &boxer.UserID, &boxer.Name, &boxer.Nickname, &boxer.PositionX, &boxer.PositionY,
 		&boxer.Health, &boxer.Energy, &boxer.Strength, &boxer.Defense, &boxer.Agility,
 		&boxer.Experience, &boxer.Level, &boxer.FatigueScore, &boxer.ForcedRestUntil,
 		&boxer.ForcedRecoveryUntil, &boxer.NextAvailableAt,
 		&boxer.Wins, &boxer.Losses, &boxer.Draws, &boxer.Knockouts, &boxer.KnockdownsSuffered,
-		&boxer.CreatedAt, &boxer.UpdatedAt, &boxer.Age, &ageAsOf,
+		&boxer.CreatedAt, &boxer.UpdatedAt, &boxer.Age, &ageAsOf, &retiredAt,
 	)
 	if err != nil {
 		return nil, err
@@ -96,6 +100,10 @@ func (s *BoxerStore) GetByID(ctx context.Context, id domain.BoxerID) (*model.Box
 	if ageAsOf.Valid {
 		t := ageAsOf.Time
 		boxer.AgeAsOf = &t
+	}
+	if retiredAt.Valid {
+		t := retiredAt.Time
+		boxer.RetiredAt = &t
 	}
 
 	return boxer, nil
@@ -113,7 +121,7 @@ func (s *BoxerStore) GetByIDWithLock(ctx context.Context, id domain.BoxerID) (*m
 		       health, energy, strength, defense, agility,
 		       experience, level, fatigue_score, forced_rest_until,
 		       wins, losses, draws, knockouts, knockdowns_suffered,
-		       created_at, updated_at, age, age_as_of
+		       created_at, updated_at, age, age_as_of, retired_at
 		FROM boxers WHERE id = $1
 		FOR UPDATE`
 
@@ -121,12 +129,13 @@ func (s *BoxerStore) GetByIDWithLock(ctx context.Context, id domain.BoxerID) (*m
 
 	boxer := &model.Boxer{}
 	var ageAsOf sql.NullTime
+	var retiredAt sql.NullTime
 	err := row.Scan(
 		&boxer.ID, &boxer.UserID, &boxer.Name, &boxer.Nickname, &boxer.PositionX, &boxer.PositionY,
 		&boxer.Health, &boxer.Energy, &boxer.Strength, &boxer.Defense, &boxer.Agility,
 		&boxer.Experience, &boxer.Level, &boxer.FatigueScore, &boxer.ForcedRestUntil,
 		&boxer.Wins, &boxer.Losses, &boxer.Draws, &boxer.Knockouts, &boxer.KnockdownsSuffered,
-		&boxer.CreatedAt, &boxer.UpdatedAt, &boxer.Age, &ageAsOf,
+		&boxer.CreatedAt, &boxer.UpdatedAt, &boxer.Age, &ageAsOf, &retiredAt,
 	)
 	if err != nil {
 		return nil, err
@@ -134,6 +143,10 @@ func (s *BoxerStore) GetByIDWithLock(ctx context.Context, id domain.BoxerID) (*m
 	if ageAsOf.Valid {
 		t := ageAsOf.Time
 		boxer.AgeAsOf = &t
+	}
+	if retiredAt.Valid {
+		t := retiredAt.Time
+		boxer.RetiredAt = &t
 	}
 
 	return boxer, nil
@@ -150,7 +163,7 @@ func (s *BoxerStore) GetByIDWithLockTx(ctx context.Context, tx *sql.Tx, id domai
 		       health, energy, strength, defense, agility,
 		       experience, level, fatigue_score, forced_rest_until,
 		       wins, losses, draws, knockouts, knockdowns_suffered,
-		       created_at, updated_at, age, age_as_of
+		       created_at, updated_at, age, age_as_of, retired_at
 		FROM boxers WHERE id = $1
 		FOR UPDATE`
 
@@ -158,12 +171,13 @@ func (s *BoxerStore) GetByIDWithLockTx(ctx context.Context, tx *sql.Tx, id domai
 
 	boxer := &model.Boxer{}
 	var ageAsOf sql.NullTime
+	var retiredAt sql.NullTime
 	err := row.Scan(
 		&boxer.ID, &boxer.UserID, &boxer.Name, &boxer.Nickname, &boxer.PositionX, &boxer.PositionY,
 		&boxer.Health, &boxer.Energy, &boxer.Strength, &boxer.Defense, &boxer.Agility,
 		&boxer.Experience, &boxer.Level, &boxer.FatigueScore, &boxer.ForcedRestUntil,
 		&boxer.Wins, &boxer.Losses, &boxer.Draws, &boxer.Knockouts, &boxer.KnockdownsSuffered,
-		&boxer.CreatedAt, &boxer.UpdatedAt, &boxer.Age, &ageAsOf,
+		&boxer.CreatedAt, &boxer.UpdatedAt, &boxer.Age, &ageAsOf, &retiredAt,
 	)
 	if err != nil {
 		return nil, err
@@ -171,6 +185,10 @@ func (s *BoxerStore) GetByIDWithLockTx(ctx context.Context, tx *sql.Tx, id domai
 	if ageAsOf.Valid {
 		t := ageAsOf.Time
 		boxer.AgeAsOf = &t
+	}
+	if retiredAt.Valid {
+		t := retiredAt.Time
+		boxer.RetiredAt = &t
 	}
 
 	return boxer, nil
@@ -195,7 +213,7 @@ func (s *BoxerStore) GetByUserID(ctx context.Context, userID domain.UserID) ([]*
 		       health, energy, strength, defense, agility,
 		       experience, level, fatigue_score, forced_rest_until,
 		       wins, losses, draws, knockouts, knockdowns_suffered,
-		       created_at, updated_at, age, age_as_of
+		       created_at, updated_at, age, age_as_of, retired_at
 		FROM boxers WHERE user_id = $1 ORDER BY created_at DESC`
 
 	rows, err := s.db.QueryContext(ctx, query, int(userID))
@@ -210,12 +228,13 @@ func (s *BoxerStore) GetByUserID(ctx context.Context, userID domain.UserID) ([]*
 	for rows.Next() {
 		boxer := &model.Boxer{}
 		var ageAsOf sql.NullTime
+		var retiredAt sql.NullTime
 		err := rows.Scan(
 			&boxer.ID, &boxer.UserID, &boxer.Name, &boxer.Nickname, &boxer.PositionX, &boxer.PositionY,
 			&boxer.Health, &boxer.Energy, &boxer.Strength, &boxer.Defense, &boxer.Agility,
 			&boxer.Experience, &boxer.Level, &boxer.FatigueScore, &boxer.ForcedRestUntil,
 			&boxer.Wins, &boxer.Losses, &boxer.Draws, &boxer.Knockouts, &boxer.KnockdownsSuffered,
-			&boxer.CreatedAt, &boxer.UpdatedAt, &boxer.Age, &ageAsOf,
+			&boxer.CreatedAt, &boxer.UpdatedAt, &boxer.Age, &ageAsOf, &retiredAt,
 		)
 		if err != nil {
 			return nil, err
@@ -223,6 +242,10 @@ func (s *BoxerStore) GetByUserID(ctx context.Context, userID domain.UserID) ([]*
 		if ageAsOf.Valid {
 			t := ageAsOf.Time
 			boxer.AgeAsOf = &t
+		}
+		if retiredAt.Valid {
+			t := retiredAt.Time
+			boxer.RetiredAt = &t
 		}
 		boxers = append(boxers, boxer)
 	}
@@ -311,6 +334,33 @@ func (s *BoxerStore) SetStatsTx(ctx context.Context, tx *sql.Tx, boxerID domain.
 	}
 	if rows == 0 {
 		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// SetRetiredAtTx atomically records a boxer's retirement (MAT-187) within the
+// caller's transaction. The WHERE retired_at IS NULL guard makes it an
+// idempotent claim: a boxer that already retired returns ErrBoxerAlreadyRetired
+// and changes nothing.
+func (s *BoxerStore) SetRetiredAtTx(ctx context.Context, tx *sql.Tx, boxerID int, at time.Time) error {
+	query := `
+		UPDATE boxers
+		SET retired_at = $2, updated_at = $3
+		WHERE id = $1 AND retired_at IS NULL`
+
+	// retired_at is TIMESTAMPTZ (boxer-state, like next_available_at) while
+	// updated_at is naive TIMESTAMP: two params, one per column type.
+	result, err := tx.ExecContext(ctx, query, boxerID, at, at)
+	if err != nil {
+		return err
+	}
+
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return ErrBoxerAlreadyRetired
 	}
 	return nil
 }

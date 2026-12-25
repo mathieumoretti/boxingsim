@@ -65,6 +65,7 @@ func (h *BoxerHandler) enrichBoxerResponse(ctx context.Context, boxer *model.Box
 		ForcedRestUntil:       boxer.ForcedRestUntil,
 		ForcedRecoveryUntil:   boxer.ForcedRecoveryUntil,
 		NextAvailableAt:       boxer.NextAvailableAt,
+		RetiredAt:             boxer.RetiredAt,
 		Wins:                  boxer.Wins,
 		Losses:                boxer.Losses,
 		Draws:                 boxer.Draws,

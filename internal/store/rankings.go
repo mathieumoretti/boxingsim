@@ -42,6 +42,7 @@ func (s *RankingsStore) getRankingQuery(criteria model.RankingCriteria, limit in
 		SELECT
 			id, name, nickname, wins, losses, draws, knockouts, level, strength
 		FROM boxers
+		WHERE retired_at IS NULL
 		ORDER BY ` + orderBySQL + `
 		LIMIT $1`
 
@@ -147,9 +148,10 @@ func (s *RankingsStore) rankingPosition(ctx context.Context, q queryRower, boxer
 				id, name, nickname, wins, losses, draws, knockouts, level, strength,
 				RANK() OVER (ORDER BY ` + orderBySQL + `) as rank_pos
 			FROM boxers
+		WHERE retired_at IS NULL
 		),
 		total_count AS (
-			SELECT COUNT(*) as count FROM boxers
+			SELECT COUNT(*) as count FROM boxers WHERE retired_at IS NULL
 		)
 		SELECT
 			r.rank_pos,
@@ -244,6 +246,7 @@ func (s *RankingsStore) GetNearbyRankings(ctx context.Context, boxerID int, crit
 				id, name, nickname, wins, losses, draws, knockouts, level, strength,
 				RANK() OVER (ORDER BY ` + orderBySQL + `) as rank_pos
 			FROM boxers
+		WHERE retired_at IS NULL
 		)
 		SELECT id, name, nickname, wins, losses, draws, knockouts, level, strength, rank_pos
 		FROM ranked
@@ -293,7 +296,7 @@ func (s *RankingsStore) getBoxerRank(ctx context.Context, boxerID int, criteria 
 	query := `
 		SELECT RANK() OVER (ORDER BY ` + orderBySQL + `)
 		FROM boxers
-		WHERE id = $1
+		WHERE id = $1 AND retired_at IS NULL
 	`
 
 	var rank int
@@ -308,7 +311,7 @@ func (s *RankingsStore) getBoxerRank(ctx context.Context, boxerID int, criteria 
 // GetTotalBoxerCount retrieves the total number of boxers in the system
 func (s *RankingsStore) GetTotalBoxerCount(ctx context.Context) (int, error) {
 	var count int
-	query := `SELECT COUNT(*) FROM boxers`
+	query := `SELECT COUNT(*) FROM boxers WHERE retired_at IS NULL`
 	err := s.db.QueryRowContext(ctx, query).Scan(&count)
 	return count, err
 }

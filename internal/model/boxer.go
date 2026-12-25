@@ -23,13 +23,21 @@ type Boxer struct {
 	ForcedRestUntil     *time.Time `json:"forced_rest_until"`
 	ForcedRecoveryUntil *time.Time `json:"forced_recovery_until"`
 	NextAvailableAt     *time.Time `json:"next_available_at"`
-	Wins                int        `json:"wins"`
-	Losses              int        `json:"losses"`
-	Draws               int        `json:"draws"`
-	Knockouts           int        `json:"knockouts"`
-	KnockdownsSuffered  int        `json:"knockdowns_suffered"`
-	CreatedAt           time.Time  `json:"created_at"`
-	UpdatedAt           time.Time  `json:"updated_at"`
+	// RetiredAt is the game time an AI boxer ended its career (MAT-187).
+	// Nil means the boxer is active; non-nil means retired.
+	RetiredAt          *time.Time `json:"retired_at"`
+	Wins               int        `json:"wins"`
+	Losses             int        `json:"losses"`
+	Draws              int        `json:"draws"`
+	Knockouts          int        `json:"knockouts"`
+	KnockdownsSuffered int        `json:"knockdowns_suffered"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
+}
+
+// IsRetired reports whether the boxer has ended its career (MAT-187).
+func (b *Boxer) IsRetired() bool {
+	return b.RetiredAt != nil
 }
 
 // BoxerCreate represents a request to create a new boxer
@@ -73,6 +81,7 @@ type BoxerResponse struct {
 	ForcedRestUntil       *time.Time  `json:"forced_rest_until"`
 	ForcedRecoveryUntil   *time.Time  `json:"forced_recovery_until"`
 	NextAvailableAt       *time.Time  `json:"next_available_at"`
+	RetiredAt             *time.Time  `json:"retired_at"`
 	Wins                  int         `json:"wins"`
 	Losses                int         `json:"losses"`
 	Draws                 int         `json:"draws"`
