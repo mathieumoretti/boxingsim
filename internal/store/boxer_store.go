@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mormm/boxing/internal/boxer"
@@ -107,6 +108,92 @@ func (s *BoxerStore) GetByID(ctx context.Context, id domain.BoxerID) (*model.Box
 	}
 
 	return boxer, nil
+}
+
+// ListAI returns AI boxers (those with a persona row), ordered by level DESC, name ASC.
+// An empty archetype matches all archetypes.
+func (s *BoxerStore) ListAI(ctx context.Context, archetype string) ([]*model.Boxer, error) {
+	query := `
+		SELECT b.id, b.user_id, b.name, b.nickname, b.position_x, b.position_y,
+		       b.health, b.energy, b.strength, b.defense, b.agility,
+		       b.experience, b.level, b.fatigue_score, b.forced_rest_until,
+		       b.forced_recovery_until, b.next_available_at,
+		       b.wins, b.losses, b.draws, b.knockouts, b.knockdowns_suffered,
+		       b.created_at, b.updated_at, b.age, b.age_as_of, b.retired_at
+		FROM boxers b
+		JOIN personas p ON p.boxer_id = b.id`
+	args := []any{}
+	if archetype != "" {
+		query += ` WHERE p.archetype = $1`
+		args = append(args, archetype)
+	}
+	query += ` ORDER BY b.level DESC, b.name ASC`
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	boxers := []*model.Boxer{}
+	for rows.Next() {
+		boxer := &model.Boxer{}
+		var ageAsOf sql.NullTime
+		var retiredAt sql.NullTime
+		if err := rows.Scan(
+			&boxer.ID, &boxer.UserID, &boxer.Name, &boxer.Nickname, &boxer.PositionX, &boxer.PositionY,
+			&boxer.Health, &boxer.Energy, &boxer.Strength, &boxer.Defense, &boxer.Agility,
+			&boxer.Experience, &boxer.Level, &boxer.FatigueScore, &boxer.ForcedRestUntil,
+			&boxer.ForcedRecoveryUntil, &boxer.NextAvailableAt,
+			&boxer.Wins, &boxer.Losses, &boxer.Draws, &boxer.Knockouts, &boxer.KnockdownsSuffered,
+			&boxer.CreatedAt, &boxer.UpdatedAt, &boxer.Age, &ageAsOf, &retiredAt,
+		); err != nil {
+			return nil, err
+		}
+		if ageAsOf.Valid {
+			t := ageAsOf.Time
+			boxer.AgeAsOf = &t
+		}
+		if retiredAt.Valid {
+			t := retiredAt.Time
+			boxer.RetiredAt = &t
+		}
+		boxers = append(boxers, boxer)
+	}
+	return boxers, rows.Err()
+}
+
+// GetNames returns a map from boxer ID to name for the given IDs; unknown IDs are omitted.
+// Empty/nil ids returns an empty map without querying.
+func (s *BoxerStore) GetNames(ctx context.Context, ids []int) (map[int]string, error) {
+	names := make(map[int]string, len(ids))
+	if len(ids) == 0 {
+		return names, nil
+	}
+
+	placeholders := make([]string, len(ids))
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		placeholders[i] = fmt.Sprintf("$%d", i+1)
+		args[i] = id
+	}
+
+	query := fmt.Sprintf(`SELECT id, name FROM boxers WHERE id IN (%s)`, strings.Join(placeholders, ","))
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var id int
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		names[id] = name
+	}
+	return names, rows.Err()
 }
 
 // GetByIDWithLock retrieves a boxer by ID with an exclusive row lock (SELECT FOR UPDATE).
