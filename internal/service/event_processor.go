@@ -36,6 +36,7 @@ type EventProcessor struct {
 	developmentSvc *DevelopmentService // MAT-183: periodic AI boxer growth/decline
 	goalSvc        *GoalService        // MAT-184: post-fight AI career-goal evaluation
 	conditionSvc   *ConditionService   // MAT-186: autonomous AI train/rest/idle decisions
+	retirementSvc  *RetirementService  // MAT-187: AI career termination (age/streak/goal/burnout)
 }
 
 // SetDevelopmentService injects the MAT-183 development service (optional:
@@ -54,6 +55,13 @@ func (p *EventProcessor) SetGoalService(s *GoalService) {
 // 'condition' events fail loudly when a worker has not wired it in).
 func (p *EventProcessor) SetConditionService(s *ConditionService) {
 	p.conditionSvc = s
+}
+
+// SetRetirementService injects the MAT-187 retirement service (optional: when
+// a worker has not wired it in, development events are handled by the
+// development service alone and no AI boxer ever retires).
+func (p *EventProcessor) SetRetirementService(s *RetirementService) {
+	p.retirementSvc = s
 }
 
 // NewEventProcessor creates a new EventProcessor instance.
@@ -104,11 +112,7 @@ func (p *EventProcessor) ProcessScheduledEvent(ctx context.Context, event *model
 	case model.EventTypeCompetition:
 		processErr = p.processCompetition(ctx, event)
 	case model.EventTypeDevelopment:
-		if p.developmentSvc == nil {
-			processErr = fmt.Errorf("%w: development service not initialized", ErrUnknownEventType)
-		} else {
-			processErr = p.developmentSvc.ProcessEvent(ctx, event)
-		}
+		processErr = p.handleDevelopment(ctx, event)
 	case model.EventTypeCondition:
 		if p.conditionSvc == nil {
 			processErr = fmt.Errorf("%w: condition service not initialized", ErrUnknownEventType)
@@ -157,6 +161,28 @@ func (p *EventProcessor) ProcessScheduledEvent(ctx context.Context, event *model
 		"boxer_id", event.BoxerID,
 		"duration_ms", processingDuration.Milliseconds())
 	return nil
+}
+
+// handleDevelopment processes a MAT-183 development event, first checking
+// MAT-187 retirement: if the boxer retires as a result of this anchor, the
+// development growth is skipped entirely (the retirement transaction already
+// cancelled the boxer's future AI-scheduling chain). Otherwise it applies the
+// usual development growth.
+func (p *EventProcessor) handleDevelopment(ctx context.Context, event *model.ScheduledEvent) error {
+	if p.retirementSvc != nil {
+		retired, err := p.retirementSvc.ProcessEvent(ctx, event)
+		if err != nil {
+			return err
+		}
+		if retired {
+			p.logger.Info("Boxer retired; development skipped", "event_id", event.ID, "boxer_id", event.BoxerID)
+			return nil
+		}
+	}
+	if p.developmentSvc == nil {
+		return fmt.Errorf("%w: development service not initialized", ErrUnknownEventType)
+	}
+	return p.developmentSvc.ProcessEvent(ctx, event)
 }
 
 // processTrainingComplete handles training completion events.

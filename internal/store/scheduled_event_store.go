@@ -528,7 +528,8 @@ func (s *ScheduledEventStore) EnsureDevelopmentEvents(ctx context.Context, now t
 		SELECT b.id, 'development', $1::timestamp + make_interval(hours => mod(b.id, $2)), FALSE, 'pending', CURRENT_TIMESTAMP
 		FROM personas p
 		JOIN boxers b ON b.id = p.boxer_id
-		WHERE NOT EXISTS (
+		WHERE b.retired_at IS NULL
+		AND NOT EXISTS (
 			SELECT 1 FROM scheduled_events e
 			WHERE e.boxer_id = b.id
 			AND e.event_type = 'development'
@@ -599,6 +600,30 @@ func (s *ScheduledEventStore) ScheduleConditionNextTx(ctx context.Context, tx *s
 		VALUES ($1, 'condition', $2, FALSE, 'pending', CURRENT_TIMESTAMP)`
 
 	_, err := tx.ExecContext(ctx, query, boxerID, at)
+	return err
+}
+
+// CancelAIPendingTx abandons a boxer's pending AI-scheduling events (the MAT-183
+// development and MAT-186 condition chains) inside the caller's transaction.
+// It marks them failed — the scheduled_events status set has no 'cancelled',
+// and 'failed' + an error message is the established way to stop a pending
+// event — skipping the anchor event (excludeID) and any non-AI events, so a
+// retirement stops future AI work without touching the fight the boxer is
+// already committed to.
+func (s *ScheduledEventStore) CancelAIPendingTx(ctx context.Context, tx *sql.Tx, boxerID int, excludeID int) error {
+	if !domain.BoxerID(boxerID).IsValid() {
+		return ErrInvalidBoxerID
+	}
+
+	query := `
+		UPDATE scheduled_events
+		SET status = 'failed', processed_at = CURRENT_TIMESTAMP, error_message = 'retired: boxer no longer active'
+		WHERE boxer_id = $1
+		AND event_type IN ('development', 'condition')
+		AND status IN ('pending', 'processing')
+		AND id <> $2`
+
+	_, err := tx.ExecContext(ctx, query, boxerID, excludeID)
 	return err
 }
 
