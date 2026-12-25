@@ -40,14 +40,14 @@ func TestSubsystem_Valid(t *testing.T) {
 	}
 }
 
-func TestAllSubsystems_ClosedSetOfSix(t *testing.T) {
+func TestAllSubsystems_ClosedSet(t *testing.T) {
 	all := AllSubsystems()
-	if len(all) != 6 {
-		t.Fatalf("expected 6 subsystems, got %d", len(all))
-	}
 	want := []Subsystem{
 		"persona_generation", "development", "goals", "decision_scoring", "matchmaking",
-		"condition",
+		"condition", "retirement",
+	}
+	if len(all) != len(want) {
+		t.Fatalf("expected %d subsystems, got %d: %v", len(want), len(all), all)
 	}
 	seen := map[Subsystem]bool{}
 	for _, s := range all {
