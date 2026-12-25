@@ -153,6 +153,21 @@ func (s *GoalStore) CountActive(ctx context.Context, boxerID int) (int, error) {
 	return n, nil
 }
 
+// HasAchievedGoalOfType reports whether the boxer has any goal of the given
+// type in the achieved state. Used by the retirement engine (MAT-187): a
+// achieved retirement goal is a dormant hook that retires the boxer on their
+// next world-clock tick.
+func (s *GoalStore) HasAchievedGoalOfType(ctx context.Context, boxerID int, goalType string) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM goals WHERE boxer_id = $1 AND type = $2 AND status = 'achieved'`,
+		boxerID, goalType).Scan(&n)
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 // ResolveTx moves an active goal to a terminal status inside the caller's
 // transaction. Resolving an already-resolved goal returns ErrGoalAlreadyResolved
 // (one-shot lifecycle). An empty note is stored as NULL.
