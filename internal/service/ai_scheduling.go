@@ -228,3 +228,53 @@ func (s *AISchedulingService) pairedReady(ctx context.Context, sub, opp domain.B
 	}
 	return true, "", nil
 }
+
+// EnsureEvents is the autonomous AI fight-scheduling driver (MAT-190). It
+// selects eligible AI boxers (bounded per tick), runs MAT-189's RunBatch for
+// their opponent choices, and books each choice via Schedule. It is idempotent
+// per game-time anchor: a boxer that already has a scheduled fight or a pending
+// competition event is excluded from the eligible set, so a same-anchor re-run
+// books zero. Returns the number of fights booked this tick.
+func (s *AISchedulingService) EnsureEvents(ctx context.Context, now domain.GameTime) (int, error) {
+	limit := s.cfg.BatchPerTick
+	if limit <= 0 {
+		limit = 20
+	}
+	ids, err := s.fightStore.EligibleAIBoxerIDs(ctx, limit)
+	if err != nil {
+		return 0, err
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	outcomes, err := s.matchmaking.RunBatch(ctx, ids, now, 0)
+	if err != nil {
+		return 0, err
+	}
+	booked := 0
+	for _, o := range outcomes {
+		if o.OpponentID == 0 {
+			if o.Reason != "" {
+				s.lg.Debug("ai-scheduling: no selection", "boxer_id", o.BoxerID, "reason", o.Reason)
+			}
+			continue
+		}
+		fightID, reason, sErr := s.Schedule(ctx, o.BoxerID, o.OpponentID, now)
+		switch {
+		case sErr != nil:
+			s.lg.Warn("ai-scheduling: booking failed", "boxer_id", o.BoxerID, "opponent_id", o.OpponentID, "error", sErr.Error())
+		case int(fightID) > 0:
+			booked++
+		default:
+			s.lg.Debug("ai-scheduling: skip", "boxer_id", o.BoxerID, "opponent_id", o.OpponentID, "reason", reason)
+		}
+	}
+	return booked, nil
+}
+
+// GetCalendar returns the scheduled fights in [from, to], ordered by scheduled
+// time ascending, capped by limit (the world fight calendar, MAT-190). It
+// delegates to the index-backed store query.
+func (s *AISchedulingService) GetCalendar(ctx context.Context, from, to time.Time, limit int) ([]*model.Fight, error) {
+	return s.fightStore.GetScheduledInRange(ctx, from, to, limit)
+}

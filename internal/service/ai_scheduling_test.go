@@ -445,3 +445,220 @@ func TestSchedule_ConcurrentSharedBoxer(t *testing.T) {
 func fmtInt(v int) string {
 	return strconv.Itoa(v)
 }
+
+// ---- Task 3: EnsureEvents driver + GetCalendar ----
+
+// newSchedulingServiceMM builds the service with a REAL MatchmakingService so
+// EnsureEvents' RunBatch can select opponents (unlike the nil-matchmaking
+// booking-only helper used by Task 2's Schedule tests).
+func newSchedulingServiceMM(t *testing.T, database *sql.DB, cfg config.AISchedulingConfig) *AISchedulingService {
+	t.Helper()
+	return NewAISchedulingService(
+		newMatchmakingService(t, database),
+		store.NewBoxerStore(database),
+		store.NewFightStore(database),
+		store.NewScheduledEventStore(database),
+		database,
+		cfg,
+		*logger.New("sched_test"),
+	)
+}
+
+// addScheduledFightAt inserts a scheduled (not completed) fight at a specific
+// time — a direct fixture for the calendar query tests.
+func addScheduledFightAt(t *testing.T, database *sql.DB, boxerA, boxerB int, at time.Time) {
+	t.Helper()
+	if _, err := store.NewFightStore(database).Create(context.Background(), domain.BoxerID(boxerA), domain.BoxerID(boxerB), &at, 12); err != nil {
+		t.Fatalf("create scheduled fight at %v: %v", at, err)
+	}
+}
+
+func TestEnsureEvents_BooksEligible(t *testing.T) {
+	database := setupMatchmakingTest(t)
+	aiUserID := createAIUser(t, database)
+	a := createAIBoxer(t, database, aiUserID, "ES A", 10, 0, 100)
+	b := createAIBoxer(t, database, aiUserID, "ES B", 10, 0, 100)
+	retired := createAIBoxer(t, database, aiUserID, "ES Retired", 10, 0, 100)
+	addPersona(t, database, a, 50, 50)
+	addPersona(t, database, b, 50, 50)
+	addPersona(t, database, retired, 50, 50)
+	addGoal(t, database, a, "rank_target", map[string]any{"criterion": "overall", "rank": 5})
+	addGoal(t, database, b, "rank_target", map[string]any{"criterion": "overall", "rank": 5})
+	addGoal(t, database, a, "rival_challenge", map[string]any{"boxer_id": b})
+	if _, err := database.Exec(`UPDATE boxers SET retired_at = NOW() WHERE id = $1`, retired); err != nil {
+		t.Fatalf("set retired_at: %v", err)
+	}
+	svc := newSchedulingServiceMM(t, database, schedCfg)
+
+	booked, err := svc.EnsureEvents(context.Background(), schedulingNow)
+	if err != nil {
+		t.Fatalf("EnsureEvents: %v", err)
+	}
+	if booked != 1 {
+		t.Fatalf("booked = %d, want 1 (A and B pair; the retired boxer is excluded)", booked)
+	}
+	var fights int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM fights WHERE status IN ('scheduled','in_progress')`).Scan(&fights); err != nil {
+		t.Fatalf("count fights: %v", err)
+	}
+	if fights != 1 {
+		t.Fatalf("scheduled fights = %d, want 1", fights)
+	}
+	var evs int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM scheduled_events WHERE event_type='competition' AND status IN ('pending','processing')`).Scan(&evs); err != nil {
+		t.Fatalf("count events: %v", err)
+	}
+	if evs != 1 {
+		t.Fatalf("competition events = %d, want 1", evs)
+	}
+	var retiredFights int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM fights WHERE (boxer1_id=$1 OR boxer2_id=$1) AND status IN ('scheduled','in_progress')`, retired).Scan(&retiredFights); err != nil {
+		t.Fatalf("count retired fights: %v", err)
+	}
+	if retiredFights != 0 {
+		t.Fatalf("retired boxer %d has %d scheduled fights, want 0", retired, retiredFights)
+	}
+}
+
+func TestEnsureEvents_BoundedByBatch(t *testing.T) {
+	database := setupMatchmakingTest(t)
+	aiUserID := createAIUser(t, database)
+	mk := func(name string) int {
+		t.Helper()
+		id := createAIBoxer(t, database, aiUserID, name, 10, 0, 100)
+		addPersona(t, database, id, 50, 50)
+		addGoal(t, database, id, "rank_target", map[string]any{"criterion": "overall", "rank": 5})
+		return id
+	}
+	// Serial ids a<b<c<d<e<f so the batch bound (ORDER BY id LIMIT) is observable.
+	a, b, c, d, e, f := mk("ES B-A"), mk("ES B-B"), mk("ES B-C"), mk("ES B-D"), mk("ES B-E"), mk("ES B-F")
+	// Force in-batch pairings so the bound shows up as the deferred boxers being
+	// left untouched rather than an ambiguous count.
+	addGoal(t, database, a, "rival_challenge", map[string]any{"boxer_id": b})
+	addGoal(t, database, b, "rival_challenge", map[string]any{"boxer_id": a})
+	addGoal(t, database, c, "rival_challenge", map[string]any{"boxer_id": d})
+	addGoal(t, database, d, "rival_challenge", map[string]any{"boxer_id": c})
+	cfg := schedCfg
+	cfg.BatchPerTick = 2
+	svc := newSchedulingServiceMM(t, database, cfg)
+
+	t1, err := svc.EnsureEvents(context.Background(), schedulingNow)
+	if err != nil {
+		t.Fatalf("tick1 EnsureEvents: %v", err)
+	}
+	if t1 != 1 {
+		t.Fatalf("tick1 booked = %d, want 1 (only the first 2 eligible boxers are considered)", t1)
+	}
+	for _, id := range []int{c, d, e, f} {
+		var n int
+		if err := database.QueryRow(`SELECT COUNT(*) FROM fights WHERE (boxer1_id=$1 OR boxer2_id=$1) AND status IN ('scheduled','in_progress')`, id).Scan(&n); err != nil {
+			t.Fatalf("count fights for %d: %v", id, err)
+		}
+		if n != 0 {
+			t.Fatalf("deferred boxer %d has %d fights after tick1, want 0 (batch bound)", id, n)
+		}
+	}
+	t2, err := svc.EnsureEvents(context.Background(), schedulingNow)
+	if err != nil {
+		t.Fatalf("tick2 EnsureEvents: %v", err)
+	}
+	if t2 != 1 {
+		t.Fatalf("tick2 booked = %d, want 1 (the next 2 eligible boxers)", t2)
+	}
+	var total int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM fights WHERE status IN ('scheduled','in_progress')`).Scan(&total); err != nil {
+		t.Fatalf("count total fights: %v", err)
+	}
+	if total != 2 {
+		t.Fatalf("total scheduled fights = %d, want 2 (one per tick)", total)
+	}
+}
+
+func TestEnsureEvents_SecondRunBooksZero(t *testing.T) {
+	database := setupMatchmakingTest(t)
+	aiUserID := createAIUser(t, database)
+	a := createAIBoxer(t, database, aiUserID, "ES S-A", 10, 0, 100)
+	b := createAIBoxer(t, database, aiUserID, "ES S-B", 10, 0, 100)
+	addPersona(t, database, a, 50, 50)
+	addPersona(t, database, b, 50, 50)
+	addGoal(t, database, a, "rank_target", map[string]any{"criterion": "overall", "rank": 5})
+	addGoal(t, database, b, "rank_target", map[string]any{"criterion": "overall", "rank": 5})
+	addGoal(t, database, a, "rival_challenge", map[string]any{"boxer_id": b})
+	svc := newSchedulingServiceMM(t, database, schedCfg)
+
+	run1, err := svc.EnsureEvents(context.Background(), schedulingNow)
+	if err != nil {
+		t.Fatalf("run1: %v", err)
+	}
+	if run1 != 1 {
+		t.Fatalf("run1 booked = %d, want 1", run1)
+	}
+	run2, err := svc.EnsureEvents(context.Background(), schedulingNow)
+	if err != nil {
+		t.Fatalf("run2: %v", err)
+	}
+	if run2 != 0 {
+		t.Fatalf("run2 booked = %d, want 0 (same anchor already booked — idempotent)", run2)
+	}
+	var total int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM fights WHERE status IN ('scheduled','in_progress')`).Scan(&total); err != nil {
+		t.Fatalf("count total fights: %v", err)
+	}
+	if total != 1 {
+		t.Fatalf("total scheduled fights = %d, want 1 (no duplicates)", total)
+	}
+}
+
+func TestGetCalendar_InWindow(t *testing.T) {
+	database := setupMatchmakingTest(t)
+	aiUserID := createAIUser(t, database)
+	x := createAIBoxer(t, database, aiUserID, "CAL X", 10, 0, 100)
+	y := createAIBoxer(t, database, aiUserID, "CAL Y", 10, 0, 100)
+	base := schedulingNow.AsTime()
+	t2 := base.Add(2 * 24 * time.Hour)
+	t10 := base.Add(10 * 24 * time.Hour)
+	t20 := base.Add(20 * 24 * time.Hour)
+	addScheduledFightAt(t, database, x, y, t2)
+	addScheduledFightAt(t, database, x, y, t10)
+	addScheduledFightAt(t, database, x, y, t20)
+	svc := newSchedulingServiceMM(t, database, schedCfg)
+
+	from := base.Add(24 * time.Hour)
+	to := base.Add(15 * 24 * time.Hour)
+	fights, err := svc.GetCalendar(context.Background(), from, to, 50)
+	if err != nil {
+		t.Fatalf("GetCalendar: %v", err)
+	}
+	if fights == nil {
+		t.Fatal("GetCalendar returned nil, want a non-nil slice")
+	}
+	if len(fights) != 2 {
+		t.Fatalf("len(fights) = %d, want 2 (the +2d and +10d fights; +20d is out of window)", len(fights))
+	}
+	if fights[0].ScheduledTime == nil || !fights[0].ScheduledTime.Equal(t2) {
+		t.Fatalf("fights[0].ScheduledTime = %v, want %v (ASC order)", fights[0].ScheduledTime, t2)
+	}
+	if fights[1].ScheduledTime == nil || !fights[1].ScheduledTime.Equal(t10) {
+		t.Fatalf("fights[1].ScheduledTime = %v, want %v", fights[1].ScheduledTime, t10)
+	}
+}
+
+func TestGetCalendar_EmptyWindow(t *testing.T) {
+	database := setupMatchmakingTest(t)
+	aiUserID := createAIUser(t, database)
+	createAIBoxer(t, database, aiUserID, "CAL X", 10, 0, 100)
+	createAIBoxer(t, database, aiUserID, "CAL Y", 10, 0, 100)
+	svc := newSchedulingServiceMM(t, database, schedCfg)
+
+	base := schedulingNow.AsTime()
+	fights, err := svc.GetCalendar(context.Background(), base.Add(30*24*time.Hour), base.Add(40*24*time.Hour), 50)
+	if err != nil {
+		t.Fatalf("GetCalendar(empty window): %v", err)
+	}
+	if fights == nil {
+		t.Fatal("GetCalendar(empty window) returned nil, want an empty non-nil slice")
+	}
+	if len(fights) != 0 {
+		t.Fatalf("len(fights) = %d, want 0 for an empty window", len(fights))
+	}
+}
