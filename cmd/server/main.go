@@ -88,6 +88,7 @@ func main() {
 	var progressionService *service.ProgressionService
 	var trainingService *service.TrainingService
 	var rankingsService *service.RankingsService
+	var careerService *service.CareerService
 	var worldClockModel *model.WorldClockModel
 	var opponentDiscoveryService *service.OpponentDiscoveryService
 	if dbConn != nil {
@@ -105,6 +106,7 @@ func main() {
 		progressionService = service.NewProgressionService(logger)
 		trainingService = service.NewTrainingService(boxerStore, trainingTypeStore, trainingSessionStore, scheduledEventStore, fatigueService, progressionService, worldClockModel, logger, dbConn.DB)
 		rankingsService = service.NewRankingsService(rankingsStore, redisClient.Client, logger)
+		careerService = service.NewCareerService(boxerStore, fightStore, store.NewWorldEventStore(dbConn.DB), store.NewPersonaStore(dbConn.DB), dbConn.DB, redisClient.Client, logger)
 		opponentDiscoveryService = service.NewOpponentDiscoveryService(dbConn.DB)
 	}
 
@@ -122,6 +124,7 @@ func main() {
 	var worldClockHandler *handler.WorldClockHandler
 	var consumableHandler *handler.ConsumableHandler
 	var worldEventHandler *handler.WorldEventsHandler
+	var careerHandler *handler.CareerHandler
 
 	if dbConn != nil {
 		boxerHandler = handler.NewBoxerHandler(boxerStore, scheduledEventStore, store.NewPersonaStore(dbConn.DB), store.NewGoalStore(dbConn.DB), dbConn.DB, time.Duration(cfg.Goals.MaxAgeDays)*24*time.Hour)
@@ -151,6 +154,7 @@ func main() {
 			},
 			*logger,
 		))
+		careerHandler = handler.NewCareerHandler(careerService)
 	}
 
 	// Setup router
@@ -189,6 +193,9 @@ func main() {
 	// Boxer endpoints - protected with authentication middleware
 	protectedRouter.HandleFunc("/boxers", boxerHandler.CreateBoxer).Methods("POST")
 
+	// AI roster endpoint (MAT-188)
+	protectedRouter.HandleFunc("/boxers", careerHandler.ListAI).Methods("GET")
+
 	// More specific boxer routes MUST come before /boxers/{id} (Gorilla Mux route ordering)
 	protectedRouter.HandleFunc("/boxers/{id}/fights", fightHandler.BookFightForBoxer).Methods("POST")
 	protectedRouter.HandleFunc("/boxers/{id}/opponents", opponentHandler.GetOpponents).Methods("GET")
@@ -206,6 +213,9 @@ func main() {
 	// Training endpoints (MAT-147) - must be before /boxers/{id} catch-all
 	protectedRouter.HandleFunc("/boxers/{id}/train", trainingHandler.ScheduleTraining).Methods("POST")
 	protectedRouter.HandleFunc("/boxers/{id}/training-sessions", trainingHandler.GetTrainingSessionsForBoxer).Methods("GET")
+
+	// Career timeline endpoint (MAT-188) - must be before /boxers/{id} catch-all
+	protectedRouter.HandleFunc("/boxers/{id}/career", careerHandler.GetCareer).Methods("GET")
 
 	// Now the catch-all boxer ID routes
 	protectedRouter.HandleFunc("/boxers/{id}", boxerHandler.GetBoxer).Methods("GET")
