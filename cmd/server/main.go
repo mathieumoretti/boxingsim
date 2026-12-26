@@ -91,6 +91,7 @@ func main() {
 	var careerService *service.CareerService
 	var worldClockModel *model.WorldClockModel
 	var opponentDiscoveryService *service.OpponentDiscoveryService
+	var schedulingService *service.AISchedulingService
 	if dbConn != nil {
 		boxerStore = store.NewBoxerStore(dbConn.DB)
 		trainingTypeStore = store.NewTrainingTypeStore(dbConn.DB)
@@ -108,6 +109,10 @@ func main() {
 		rankingsService = service.NewRankingsService(rankingsStore, redisClient.Client, logger)
 		careerService = service.NewCareerService(boxerStore, fightStore, store.NewWorldEventStore(dbConn.DB), store.NewPersonaStore(dbConn.DB), dbConn.DB, redisClient.Client, logger)
 		opponentDiscoveryService = service.NewOpponentDiscoveryService(dbConn.DB)
+		// MAT-190: AI fight scheduling. The server only needs the calendar read
+		// (GetCalendar), so the matchmaking engine is not wired here (nil is safe
+		// for booking-only/calendar use).
+		schedulingService = service.NewAISchedulingService(nil, boxerStore, fightStore, scheduledEventStore, dbConn.DB, cfg.AIScheduling, *logger)
 	}
 
 	// Setup auth service for middleware
@@ -125,6 +130,7 @@ func main() {
 	var consumableHandler *handler.ConsumableHandler
 	var worldEventHandler *handler.WorldEventsHandler
 	var careerHandler *handler.CareerHandler
+	var worldFightsHandler *handler.WorldFightsHandler
 
 	if dbConn != nil {
 		boxerHandler = handler.NewBoxerHandler(boxerStore, scheduledEventStore, store.NewPersonaStore(dbConn.DB), store.NewGoalStore(dbConn.DB), dbConn.DB, time.Duration(cfg.Goals.MaxAgeDays)*24*time.Hour)
@@ -155,6 +161,7 @@ func main() {
 			*logger,
 		))
 		careerHandler = handler.NewCareerHandler(careerService)
+		worldFightsHandler = handler.NewWorldFightsHandler(schedulingService, dbConn.DB)
 	}
 
 	// Setup router
@@ -241,6 +248,9 @@ func main() {
 
 	// World event feed - public (the shared world timeline, MAT-181)
 	router.HandleFunc("/world/events", worldEventHandler.List).Methods("GET")
+
+	// World fight calendar - public (the shared AI-vs-AI circuit, MAT-190)
+	router.HandleFunc("/world/fights", worldFightsHandler.GetFights).Methods("GET")
 
 	// Training completion endpoint - protected with authentication middleware
 	protectedRouter.HandleFunc("/training/{id}/complete", trainingHandler.CompleteTraining).Methods("POST")
