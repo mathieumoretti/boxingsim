@@ -1,0 +1,466 @@
+package service
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mormm/boxing/internal/db"
+	"github.com/mormm/boxing/internal/domain"
+	"github.com/mormm/boxing/internal/model"
+	"github.com/mormm/boxing/internal/platform/logger"
+	"github.com/mormm/boxing/internal/store"
+)
+
+var matchmakingNow = domain.FromTime(time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC))
+
+func setupMatchmakingTest(t *testing.T) *sql.DB {
+	t.Helper()
+	testDB, cleanup := db.FreshDatabaseWithMigrations(t, "matchmaking", true)
+	if testDB == nil {
+		t.Skip("FreshDatabaseWithMigrations returned nil - PostgreSQL not available")
+	}
+	t.Cleanup(func() {
+		if cleanup != nil {
+			cleanup()
+		}
+	})
+	return testDB
+}
+
+// createAIUser creates the shared system user that owns AI boxers (the seed
+// does the same: AI boxers are owned by an admin user, user_id NOT NULL).
+func createAIUser(t *testing.T, database *sql.DB) int {
+	t.Helper()
+	var id int
+	err := database.QueryRow(`
+		INSERT INTO users (username, email, hashed_password, created_at, updated_at)
+		VALUES ('mm_ai', 'mm-ai@example.com', 'hashed', NOW(), NOW())
+		RETURNING id`).Scan(&id)
+	if err != nil {
+		t.Fatalf("create AI user: %v", err)
+	}
+	return id
+}
+
+// createAIBoxer inserts an AI boxer (owned by the shared AI user, with a
+// persona added by the caller) at the given level/fatigue/health.
+func createAIBoxer(t *testing.T, database *sql.DB, aiUserID int, name string, level int, fatigue, health float64) int {
+	t.Helper()
+	var id int
+	err := database.QueryRow(`
+		INSERT INTO boxers (user_id, name, position_x, position_y, health, energy, strength, defense, agility, level, fatigue_score)
+		VALUES ($1, $2, 0, 0, $3, 100, 70, 60, 80, $4, $5)
+		RETURNING id`, aiUserID, name, health, level, fatigue).Scan(&id)
+	if err != nil {
+		t.Fatalf("create AI boxer %q: %v", name, err)
+	}
+	return id
+}
+
+func addPersona(t *testing.T, database *sql.DB, boxerID int, aggression, caution float64) {
+	t.Helper()
+	err := store.NewPersonaStore(database).Upsert(context.Background(), &model.Persona{
+		BoxerID: boxerID, Archetype: "grinder",
+		Aggression: aggression, Discipline: 60, Ambition: 70,
+		Caution: caution, Potential: 80,
+	})
+	if err != nil {
+		t.Fatalf("upsert persona %d: %v", boxerID, err)
+	}
+}
+
+func addGoal(t *testing.T, database *sql.DB, boxerID int, typ string, params map[string]any) {
+	t.Helper()
+	_, err := store.NewGoalStore(database).Insert(context.Background(), boxerID, model.Goal{
+		Type: typ, Params: params, Priority: 1.0,
+	}, time.Now())
+	if err != nil {
+		t.Fatalf("insert goal %s for %d: %v", typ, boxerID, err)
+	}
+}
+
+func setBoxer(t *testing.T, database *sql.DB, boxerID int, mutate func(*model.Boxer)) {
+	t.Helper()
+	bs := store.NewBoxerStore(database)
+	b, err := bs.GetByID(context.Background(), domain.BoxerID(boxerID))
+	if err != nil {
+		t.Fatalf("get boxer %d: %v", boxerID, err)
+	}
+	mutate(b)
+	if err := bs.Update(context.Background(), b); err != nil {
+		t.Fatalf("update boxer %d: %v", boxerID, err)
+	}
+}
+
+// addScheduledFight books a scheduled fight between the two boxers at a time
+// in the future (relative to both the fixed test game time and wall clock).
+func addScheduledFight(t *testing.T, database *sql.DB, boxerA, boxerB int) {
+	t.Helper()
+	scheduled := time.Date(2027, 1, 15, 18, 0, 0, 0, time.UTC)
+	if _, err := store.NewFightStore(database).Create(context.Background(), domain.BoxerID(boxerA), domain.BoxerID(boxerB), &scheduled, 3); err != nil {
+		t.Fatalf("create scheduled fight: %v", err)
+	}
+}
+
+// addRestEvent gives the boxer an unprocessed rest event in the future, which
+// is_active_rest in db.FindOpponents treats as "currently resting".
+func addRestEvent(t *testing.T, database *sql.DB, boxerID int) {
+	t.Helper()
+	if _, err := database.Exec(`
+		INSERT INTO scheduled_events (boxer_id, event_type, event_time, processed)
+		VALUES ($1, 'rest', NOW() + interval '2 hours', FALSE)`, boxerID); err != nil {
+		t.Fatalf("insert rest event for %d: %v", boxerID, err)
+	}
+}
+
+func newMatchmakingService(t *testing.T, database *sql.DB) *MatchmakingService {
+	t.Helper()
+	return NewMatchmakingService(
+		database,
+		store.NewBoxerStore(database),
+		store.NewPersonaStore(database),
+		store.NewGoalStore(database),
+		store.NewFightStore(database),
+		store.NewRankingsStore(database),
+		*logger.New("matchmaking_test"),
+	)
+}
+
+// readyPair creates a ready AI subject (persona + rank_target goal) and a
+// ready AI candidate within the level band.
+func readyPair(t *testing.T, database *sql.DB, aiUserID int) (subject, candidate int) {
+	t.Helper()
+	subject = createAIBoxer(t, database, aiUserID, "MM Subject", 10, 0, 100)
+	candidate = createAIBoxer(t, database, aiUserID, "MM Candidate", 10, 0, 100)
+	addPersona(t, database, subject, 50, 50)
+	addPersona(t, database, candidate, 50, 50)
+	addGoal(t, database, subject, "rank_target", map[string]any{"criterion": "overall", "rank": 5})
+	return subject, candidate
+}
+
+type decisionRow struct {
+	Action     string
+	Version    string
+	Reason     string
+	OpponentID string // inputs->>'opponent_id' ("" if absent)
+	Anchor     string
+	Candidates []struct {
+		ID      int     `json:"id"`
+		Utility float64 `json:"utility"`
+	}
+	UtilitiesRaw string
+}
+
+func lastDecision(t *testing.T, database *sql.DB, boxerID int) decisionRow {
+	t.Helper()
+	var row decisionRow
+	var utilities, inputs []byte
+	err := database.QueryRow(`
+		SELECT action, engine_version, utilities, inputs
+		FROM ai_decisions
+		WHERE boxer_id = $1 AND subsystem = 'matchmaking'
+		ORDER BY id DESC LIMIT 1`, boxerID).
+		Scan(&row.Action, &row.Version, &utilities, &inputs)
+	if err != nil {
+		t.Fatalf("no matchmaking decision row for boxer %d: %v", boxerID, err)
+	}
+	row.UtilitiesRaw = string(utilities)
+	var doc struct {
+		Reason     string `json:"reason"`
+		OpponentID any    `json:"opponent_id"`
+		Anchor     string `json:"anchor"`
+		Candidates []struct {
+			ID      int     `json:"id"`
+			Utility float64 `json:"utility"`
+		} `json:"candidates"`
+	}
+	if err := json.Unmarshal(inputs, &doc); err != nil {
+		t.Fatalf("parse decision inputs: %v", err)
+	}
+	row.Reason = doc.Reason
+	if doc.OpponentID != nil {
+		row.OpponentID = fmt.Sprintf("%v", doc.OpponentID)
+	}
+	row.Anchor = doc.Anchor
+	row.Candidates = doc.Candidates
+	return row
+}
+
+func runMatchmaking(t *testing.T, svc *MatchmakingService, boxerID int) Outcome {
+	t.Helper()
+	outcome, err := svc.Run(context.Background(), boxerID, matchmakingNow)
+	if err != nil {
+		t.Fatalf("Run(%d) error: %v", boxerID, err)
+	}
+	return outcome
+}
+
+func assertSkip(t *testing.T, database *sql.DB, subject int, wantReason string, outcome Outcome) {
+	t.Helper()
+	if outcome.OpponentID != 0 {
+		t.Fatalf("OpponentID = %d, want 0 (reason %q)", outcome.OpponentID, wantReason)
+	}
+	if outcome.Reason != wantReason {
+		t.Fatalf("Reason = %q, want %q", outcome.Reason, wantReason)
+	}
+	row := lastDecision(t, database, subject)
+	if row.Action != "skip" {
+		t.Fatalf("decision action = %q, want skip", row.Action)
+	}
+	if row.Reason != wantReason {
+		t.Fatalf("logged reason = %q, want %q", row.Reason, wantReason)
+	}
+}
+
+func TestRun_ReadinessGates(t *testing.T) {
+	t.Parallel()
+	later := time.Date(2026, 12, 25, 13, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name   string
+		reason string
+		mutate func(t *testing.T, database *sql.DB, subject int)
+	}{
+		{
+			name:   "retired",
+			reason: "retired",
+			mutate: func(t *testing.T, database *sql.DB, subject int) {
+				// retired_at is only ever set by the retirement path (BoxerStore.Update
+				// does not persist it), so the fixture writes it directly.
+				if _, err := database.Exec(`UPDATE boxers SET retired_at = NOW() WHERE id = $1`, subject); err != nil {
+					t.Fatalf("set retired_at: %v", err)
+				}
+			},
+		},
+		{
+			name:   "forced_rest",
+			reason: "forced_rest",
+			mutate: func(t *testing.T, database *sql.DB, subject int) {
+				setBoxer(t, database, subject, func(b *model.Boxer) { b.ForcedRestUntil = &later })
+			},
+		},
+		{
+			name:   "fatigued",
+			reason: "fatigued",
+			mutate: func(t *testing.T, database *sql.DB, subject int) {
+				setBoxer(t, database, subject, func(b *model.Boxer) { b.FatigueScore = 85 })
+			},
+		},
+		{
+			name:   "unhealthy",
+			reason: "unhealthy",
+			mutate: func(t *testing.T, database *sql.DB, subject int) {
+				setBoxer(t, database, subject, func(b *model.Boxer) { b.Health = 20 })
+			},
+		},
+		{
+			name:   "not_ai",
+			reason: "not_ai",
+			mutate: func(t *testing.T, database *sql.DB, subject int) {
+				if _, err := database.Exec(`DELETE FROM personas WHERE boxer_id = $1`, subject); err != nil {
+					t.Fatalf("delete persona: %v", err)
+				}
+			},
+		},
+		{
+			name:   "no_goals",
+			reason: "no_goals",
+			mutate: func(t *testing.T, database *sql.DB, subject int) {
+				if _, err := database.Exec(`DELETE FROM goals WHERE boxer_id = $1`, subject); err != nil {
+					t.Fatalf("delete goals: %v", err)
+				}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			database := setupMatchmakingTest(t)
+			aiUserID := createAIUser(t, database)
+			subject, _ := readyPair(t, database, aiUserID)
+			tc.mutate(t, database, subject)
+			svc := newMatchmakingService(t, database)
+			assertSkip(t, database, subject, tc.reason, runMatchmaking(t, svc, subject))
+		})
+	}
+}
+
+func TestRun_UpcomingFightLogsSkip(t *testing.T) {
+	t.Parallel()
+	database := setupMatchmakingTest(t)
+	aiUserID := createAIUser(t, database)
+	subject, candidate := readyPair(t, database, aiUserID)
+	addScheduledFight(t, database, subject, candidate)
+	svc := newMatchmakingService(t, database)
+	assertSkip(t, database, subject, "upcoming_fight", runMatchmaking(t, svc, subject))
+}
+
+func TestRun_RestingCandidateExcluded(t *testing.T) {
+	t.Parallel()
+	database := setupMatchmakingTest(t)
+	aiUserID := createAIUser(t, database)
+	subject := createAIBoxer(t, database, aiUserID, "MM Subject", 10, 0, 100)
+	resting := createAIBoxer(t, database, aiUserID, "MM Resting", 10, 0, 100)
+	healthy := createAIBoxer(t, database, aiUserID, "MM Healthy", 10, 0, 100)
+	addPersona(t, database, subject, 50, 50)
+	addPersona(t, database, resting, 50, 50)
+	addPersona(t, database, healthy, 50, 50)
+	addGoal(t, database, subject, "rival_challenge", map[string]any{"boxer_id": healthy})
+	addRestEvent(t, database, resting)
+	svc := newMatchmakingService(t, database)
+
+	outcome := runMatchmaking(t, svc, subject)
+	if outcome.OpponentID != healthy {
+		t.Fatalf("OpponentID = %d, want %d (healthy candidate)", outcome.OpponentID, healthy)
+	}
+	row := lastDecision(t, database, subject)
+	for _, c := range row.Candidates {
+		if c.ID == resting {
+			t.Fatalf("resting candidate %d appears in logged candidates: %+v", resting, row.Candidates)
+		}
+	}
+}
+
+func TestRun_SelectionAndDecisionRow(t *testing.T) {
+	t.Parallel()
+	database := setupMatchmakingTest(t)
+	aiUserID := createAIUser(t, database)
+	subject := createAIBoxer(t, database, aiUserID, "MM Subject", 10, 0, 100)
+	candidateA := createAIBoxer(t, database, aiUserID, "MM Candidate A", 10, 0, 100)
+	candidateB := createAIBoxer(t, database, aiUserID, "MM Candidate B", 10, 0, 100)
+	addPersona(t, database, subject, 50, 50)
+	addPersona(t, database, candidateA, 50, 50)
+	addPersona(t, database, candidateB, 50, 50)
+	addGoal(t, database, subject, "rival_challenge", map[string]any{"boxer_id": candidateB})
+	svc := newMatchmakingService(t, database)
+
+	outcome := runMatchmaking(t, svc, subject)
+	if outcome.OpponentID != candidateB {
+		t.Fatalf("OpponentID = %d, want %d (rival target)", outcome.OpponentID, candidateB)
+	}
+
+	row := lastDecision(t, database, subject)
+	if row.Action != "select_opponent" {
+		t.Fatalf("action = %q, want select_opponent", row.Action)
+	}
+	if row.Version != "1.0.0" {
+		t.Fatalf("engine_version = %q, want 1.0.0", row.Version)
+	}
+	if row.UtilitiesRaw == "" || row.UtilitiesRaw == "{}" || row.UtilitiesRaw == "null" {
+		t.Fatalf("utilities = %q, want non-empty", row.UtilitiesRaw)
+	}
+	if row.OpponentID != fmt.Sprintf("%d", candidateB) {
+		t.Fatalf("inputs opponent_id = %q, want %d", row.OpponentID, candidateB)
+	}
+	wantAnchor := fmt.Sprintf("mm-%d-%d", subject, time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC).Unix()/3600)
+	if row.Anchor != wantAnchor {
+		t.Fatalf("anchor = %q, want %q", row.Anchor, wantAnchor)
+	}
+	ids := make([]string, 0, len(row.Candidates))
+	for _, c := range row.Candidates {
+		if c.ID == subject {
+			t.Fatalf("subject %d appears in its own candidate vector", subject)
+		}
+		ids = append(ids, fmt.Sprintf("%d", c.ID))
+	}
+	joined := strings.Join(ids, ",")
+	if !strings.Contains(joined, fmt.Sprintf("%d", candidateA)) || !strings.Contains(joined, fmt.Sprintf("%d", candidateB)) {
+		t.Fatalf("candidates = [%s], want both %d and %d", joined, candidateA, candidateB)
+	}
+}
+
+func TestRun_NoEligibleCandidatesLogsSkip(t *testing.T) {
+	t.Parallel()
+	database := setupMatchmakingTest(t)
+	aiUserID := createAIUser(t, database)
+	subject := createAIBoxer(t, database, aiUserID, "MM Subject", 10, 0, 100)
+	createAIBoxer(t, database, aiUserID, "MM Far Away", 30, 0, 100) // outside the ±5 level band
+	addPersona(t, database, subject, 50, 50)
+	addGoal(t, database, subject, "rank_target", map[string]any{"criterion": "overall", "rank": 5})
+	svc := newMatchmakingService(t, database)
+
+	outcome := runMatchmaking(t, svc, subject)
+	if outcome.OpponentID != 0 {
+		t.Fatalf("OpponentID = %d, want 0", outcome.OpponentID)
+	}
+	if outcome.Reason != "no_candidates" && outcome.Reason != "no_eligible" {
+		t.Fatalf("Reason = %q, want no_candidates or no_eligible", outcome.Reason)
+	}
+	row := lastDecision(t, database, subject)
+	if row.Action != "skip" {
+		t.Fatalf("action = %q, want skip", row.Action)
+	}
+	if row.Reason != outcome.Reason {
+		t.Fatalf("logged reason = %q, want %q", row.Reason, outcome.Reason)
+	}
+}
+
+func TestRunBatch_BoundedOrder(t *testing.T) {
+	t.Parallel()
+	database := setupMatchmakingTest(t)
+	aiUserID := createAIUser(t, database)
+	var ids []int
+	for _, name := range []string{"MM Batch A", "MM Batch B", "MM Batch C", "MM Batch D"} {
+		id := createAIBoxer(t, database, aiUserID, name, 10, 0, 100)
+		addPersona(t, database, id, 50, 50)
+		addGoal(t, database, id, "rank_target", map[string]any{"criterion": "overall", "rank": 5})
+		ids = append(ids, id)
+	}
+	sort.Ints(ids) // serial ids, but sort defensively
+	svc := newMatchmakingService(t, database)
+
+	outcomes, err := svc.RunBatch(context.Background(), ids, matchmakingNow, 2)
+	if err != nil {
+		t.Fatalf("RunBatch: %v", err)
+	}
+	if len(outcomes) != 2 {
+		t.Fatalf("len(outcomes) = %d, want 2 (maxPerRun cap)", len(outcomes))
+	}
+	if outcomes[0].BoxerID != ids[0] || outcomes[1].BoxerID != ids[1] {
+		t.Fatalf("processed [%d, %d], want the two lowest ids [%d, %d] in order",
+			outcomes[0].BoxerID, outcomes[1].BoxerID, ids[0], ids[1])
+	}
+	for _, o := range outcomes {
+		if o.OpponentID == 0 {
+			t.Fatalf("boxer %d: no selection (reason %q), expected a ready pick", o.BoxerID, o.Reason)
+		}
+	}
+}
+
+func TestRunBatch_ErrorIsolation(t *testing.T) {
+	t.Parallel()
+	database := setupMatchmakingTest(t)
+	aiUserID := createAIUser(t, database)
+	subject, _ := readyPair(t, database, aiUserID)
+	svc := newMatchmakingService(t, database)
+
+	outcomes, err := svc.RunBatch(context.Background(), []int{999999, subject}, matchmakingNow, 0)
+	if err != nil {
+		t.Fatalf("RunBatch: %v", err)
+	}
+	if len(outcomes) != 2 {
+		t.Fatalf("len(outcomes) = %d, want 2 (a per-boxer error must not abort the batch)", len(outcomes))
+	}
+	byID := map[int]Outcome{}
+	for _, o := range outcomes {
+		byID[o.BoxerID] = o
+	}
+	failed, ok := byID[999999]
+	if !ok {
+		t.Fatal("no outcome for the missing boxer 999999")
+	}
+	if failed.Reason != "error" {
+		t.Fatalf("missing boxer Reason = %q, want error", failed.Reason)
+	}
+	good, ok := byID[subject]
+	if !ok {
+		t.Fatal("no outcome for the ready subject")
+	}
+	if good.OpponentID == 0 {
+		t.Fatalf("subject OpponentID = 0 (reason %q), want a selection", good.Reason)
+	}
+}

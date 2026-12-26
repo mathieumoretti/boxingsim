@@ -1,0 +1,433 @@
+package service
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"time"
+
+	"github.com/lib/pq"
+	"github.com/mormm/boxing/internal/ai"
+	"github.com/mormm/boxing/internal/db"
+	"github.com/mormm/boxing/internal/domain"
+	"github.com/mormm/boxing/internal/matchmaking"
+	"github.com/mormm/boxing/internal/model"
+	"github.com/mormm/boxing/internal/platform/logger"
+	"github.com/mormm/boxing/internal/store"
+)
+
+// Decision-log actions for the matchmaking subsystem.
+const (
+	actionSelectOpponent = "select_opponent"
+	actionSkip           = "skip"
+)
+
+// Skip reasons (logged in the decision's inputs and carried in Outcome.Reason).
+const (
+	reasonNotAI          = "not_ai"
+	reasonRetired        = "retired"
+	reasonForcedRest     = "forced_rest"
+	reasonForcedRecovery = "forced_recovery"
+	reasonUpcomingFight  = "upcoming_fight"
+	reasonFatigued       = "fatigued"
+	reasonUnhealthy      = "unhealthy"
+	reasonNoGoals        = "no_goals"
+	reasonNoCandidates   = "no_candidates"
+)
+
+// Outcome is the result of one matchmaking run. OpponentID 0 means no
+// selection; Reason then carries the skip reason.
+type Outcome struct {
+	BoxerID    int
+	OpponentID int // 0 = no selection
+	Reason     string
+	Utilities  map[string]float64
+	Weights    map[string]float64
+}
+
+// MatchmakingService is the AI-versus-AI opponent selection service
+// (MAT-189): readiness gate → candidate generation → pure engine selection →
+// decision log. It does not book fights — MAT-190 consumes the logged
+// decision (action "select_opponent", inputs.opponent_id, stable anchor).
+type MatchmakingService struct {
+	db            *sql.DB
+	boxerStore    *store.BoxerStore
+	personaStore  *store.PersonaStore
+	goalStore     *store.GoalStore
+	fightStore    *store.FightStore
+	rankingsStore *store.RankingsStore
+	decisions     *DecisionService
+	logger        logger.Logger
+}
+
+// NewMatchmakingService wires a MatchmakingService over db.
+func NewMatchmakingService(
+	db *sql.DB,
+	boxerStore *store.BoxerStore,
+	personaStore *store.PersonaStore,
+	goalStore *store.GoalStore,
+	fightStore *store.FightStore,
+	rankingsStore *store.RankingsStore,
+	lg logger.Logger,
+) *MatchmakingService {
+	return &MatchmakingService{
+		db:            db,
+		boxerStore:    boxerStore,
+		personaStore:  personaStore,
+		goalStore:     goalStore,
+		fightStore:    fightStore,
+		rankingsStore: rankingsStore,
+		decisions:     NewDecisionService(db),
+		logger:        lg,
+	}
+}
+
+// Run selects an opponent for one AI boxer at game time now and records the
+// decision (selection or skip) in the ai_decisions log.
+func (s *MatchmakingService) Run(ctx context.Context, boxerID int, now domain.GameTime) (Outcome, error) {
+	boxer, err := s.boxerStore.GetByID(ctx, domain.BoxerID(boxerID))
+	if err != nil {
+		return Outcome{}, fmt.Errorf("matchmaking: fetch boxer %d: %w", boxerID, err)
+	}
+	nowTime := now.AsTime()
+
+	// (1) Readiness gate — the first miss is the skip reason (still logged).
+	var persona model.Persona
+	var goals []model.Goal
+	reason := ""
+	p, perr := s.personaStore.GetByBoxerID(ctx, boxerID)
+	if perr != nil {
+		if !errors.Is(perr, store.ErrPersonaNotFound) && !errors.Is(perr, sql.ErrNoRows) {
+			return Outcome{}, fmt.Errorf("matchmaking: fetch persona %d: %w", boxerID, perr)
+		}
+		reason = reasonNotAI
+	} else {
+		persona = p
+	}
+	if reason == "" && boxer.IsRetired() {
+		reason = reasonRetired
+	}
+	if reason == "" && boxer.ForcedRestUntil != nil && boxer.ForcedRestUntil.After(nowTime) {
+		reason = reasonForcedRest
+	}
+	if reason == "" && boxer.ForcedRecoveryUntil != nil && boxer.ForcedRecoveryUntil.After(nowTime) {
+		reason = reasonForcedRecovery
+	}
+	if reason == "" && s.hasUpcomingFight(ctx, boxerID, nowTime) {
+		reason = reasonUpcomingFight
+	}
+	if reason == "" && boxer.FatigueScore >= ExhaustionThreshold {
+		reason = reasonFatigued
+	}
+	if reason == "" && boxer.Health < MinHealthThreshold {
+		reason = reasonUnhealthy
+	}
+	if reason == "" {
+		g, gerr := s.goalStore.GetActive(ctx, boxerID)
+		if gerr != nil {
+			return Outcome{}, fmt.Errorf("matchmaking: fetch goals %d: %w", boxerID, gerr)
+		}
+		goals = g
+		if len(goals) == 0 {
+			reason = reasonNoGoals
+		}
+	}
+	if reason != "" {
+		return s.log(ctx, s.buildRecord(boxerID, now, actionSkip, 0, reason, nil, nil, nil), Outcome{
+			BoxerID: boxerID, Reason: reason, Utilities: map[string]float64{},
+		})
+	}
+
+	// (2) Candidate generation, within the level band. ExcludeOwned is
+	// deliberately false: AI boxers are owned by a shared system user, so the
+	// same-owner clause ("b.user_id != <subject's user_id>") would filter out
+	// every AI candidate. Self-exclusion is still enforced by the "b.id != $1"
+	// clause; the service additionally drops the subject defensively. AI-only
+	// selection is enforced below via persona presence.
+	opponents, err := db.FindOpponents(s.db, boxerID, db.OpponentFilter{
+		BoxerID:       boxerID,
+		IncludeAI:     true,
+		ExcludeOwned:  false,
+		AvailableOnly: true,
+		HealthyOnly:   true,
+		MinHealth:     MinHealthThreshold,
+		MinLevel:      boxer.Level - 5,
+		MaxLevel:      boxer.Level + 5,
+		MaxResults:    50,
+	})
+	if err != nil {
+		// An empty level band is a skip, not a failure: the boxer simply has
+		// nobody in reach at this game time.
+		if !errors.Is(err, db.ErrNoOpponentsFound) {
+			return Outcome{}, fmt.Errorf("matchmaking: find opponents %d: %w", boxerID, err)
+		}
+		return s.log(ctx, s.buildRecord(boxerID, now, actionSkip, 0, reasonNoCandidates, nil, nil, nil), Outcome{
+			BoxerID: boxerID, Reason: reasonNoCandidates, Utilities: map[string]float64{},
+		})
+	}
+
+	// AI boxers are the boxers that carry a persona: boxers.user_id is NOT
+	// NULL and AI boxers are owned by a shared system user, so persona
+	// presence is the repo-wide "is AI" signal (MAT-180).
+	aiIDs, err := s.aiBoxerIDs(ctx, opponents)
+	if err != nil {
+		return Outcome{}, fmt.Errorf("matchmaking: check personas %d: %w", boxerID, err)
+	}
+
+	rivalTargets := rivalTargetIDs(goals)
+	engineCandidates := make([]matchmaking.Candidate, 0, len(opponents))
+	for _, r := range opponents {
+		if r.Boxer == nil || r.IsActiveRest || r.Boxer.ID == boxerID || !aiIDs[r.Boxer.ID] {
+			continue
+		}
+		engineCandidates = append(engineCandidates, matchmaking.Candidate{
+			ID:            r.Boxer.ID,
+			Rank:          r.Rank,
+			Level:         r.Boxer.Level,
+			Fit:           ScoreOpponent(boxer, r.Boxer).OverallScore,
+			IsRivalTarget: rivalTargets[r.Boxer.ID],
+		})
+	}
+	if len(engineCandidates) == 0 {
+		return s.log(ctx, s.buildRecord(boxerID, now, actionSkip, 0, reasonNoCandidates, nil, nil, nil), Outcome{
+			BoxerID: boxerID, Reason: reasonNoCandidates, Utilities: map[string]float64{},
+		})
+	}
+
+	// (3) Selection (pure engine, seeded by the ADR formula).
+	myRank := 0
+	if pos, perr := s.rankingsStore.GetRankingByPosition(ctx, boxerID, model.RankingByPowerScore); perr == nil && pos != nil {
+		myRank = pos.Rank
+	}
+	res := matchmaking.Evaluate(matchmaking.Input{
+		MyRank:     myRank,
+		MyLevel:    boxer.Level,
+		Aggression: persona.Aggression,
+		Caution:    persona.Caution,
+		RankTarget: topRankTarget(goals),
+		Candidates: engineCandidates,
+		Seed:       ai.SeedAt(domain.BoxerID(boxerID), now),
+	})
+	scored := scoredFromUtilities(res.Utilities)
+
+	if res.Chosen == 0 {
+		return s.log(ctx, s.buildRecord(boxerID, now, actionSkip, 0, res.Reason, res.Utilities, res.Weights, scored), Outcome{
+			BoxerID: boxerID, Reason: res.Reason, Utilities: res.Utilities, Weights: res.Weights,
+		})
+	}
+
+	// (4) Log the selection and return.
+	rec := s.buildRecord(boxerID, now, actionSelectOpponent, res.Chosen, matchmaking.ReasonSelected, res.Utilities, res.Weights, scored)
+	outcome := Outcome{
+		BoxerID: boxerID, OpponentID: res.Chosen, Reason: matchmaking.ReasonSelected,
+		Utilities: res.Utilities, Weights: res.Weights,
+	}
+	return s.log(ctx, rec, outcome)
+}
+
+// RunBatch runs Run for the given boxers, in ascending id order, processing
+// at most maxPerRun when maxPerRun > 0 (0 = no cap). A per-boxer error is
+// warn-logged and recorded as Outcome{BoxerID: id, Reason: "error"} without
+// aborting the batch; RunBatch itself only errors when there is nothing to
+// process.
+func (s *MatchmakingService) RunBatch(ctx context.Context, boxerIDs []int, now domain.GameTime, maxPerRun int) ([]Outcome, error) {
+	if len(boxerIDs) == 0 {
+		return nil, fmt.Errorf("matchmaking: no boxers to process")
+	}
+	ids := make([]int, len(boxerIDs))
+	copy(ids, boxerIDs)
+	sort.Ints(ids)
+	if maxPerRun > 0 && len(ids) > maxPerRun {
+		ids = ids[:maxPerRun]
+	}
+	outcomes := make([]Outcome, 0, len(ids))
+	for _, id := range ids {
+		outcome, err := s.Run(ctx, id, now)
+		if err != nil {
+			s.logger.Warn("matchmaking: run failed", "boxer_id", id, "error", err)
+			outcome = Outcome{BoxerID: id, Reason: "error"}
+		}
+		outcomes = append(outcomes, outcome)
+	}
+	return outcomes, nil
+}
+
+// hasUpcomingFight reports whether the boxer has a scheduled or in-progress
+// fight at or after now (mirrors ConditionService.upcomingFightHours).
+func (s *MatchmakingService) hasUpcomingFight(ctx context.Context, boxerID int, now time.Time) bool {
+	fights, err := s.fightStore.GetByBoxer(ctx, domain.BoxerID(boxerID), 50)
+	if err != nil {
+		s.logger.Warn("matchmaking: fetch fights failed", "boxer_id", boxerID, "error", err)
+		return false
+	}
+	for _, f := range fights {
+		if f.Boxer1ID != boxerID && f.Boxer2ID != boxerID {
+			continue
+		}
+		if f.Status != model.FightStatusScheduled && f.Status != model.FightStatusInProgress {
+			continue
+		}
+		if f.ScheduledTime == nil || (*f.ScheduledTime).Before(now) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// aiBoxerIDs returns, among the given candidates, the boxer ids that carry a
+// persona row (the "is AI" signal).
+func (s *MatchmakingService) aiBoxerIDs(ctx context.Context, candidates []*db.RankedOpponent) (map[int]bool, error) {
+	ids := make([]int, 0, len(candidates))
+	for _, r := range candidates {
+		if r.Boxer != nil {
+			ids = append(ids, r.Boxer.ID)
+		}
+	}
+	out := map[int]bool{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT boxer_id FROM personas WHERE boxer_id = ANY($1)`, pq.Array(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+// scoredCandidate is one (id, utility) pair for the decision-log candidate
+// vector.
+type scoredCandidate struct {
+	id int
+	u  float64
+}
+
+// buildRecord assembles the forensic ai.DecisionRecord (MAT-179): subsystem,
+// engine version, seed, action, utilities, and the stable handoff anchor
+// MAT-190 consumes.
+func (s *MatchmakingService) buildRecord(
+	boxerID int, now domain.GameTime, action string, opponentID int, reason string,
+	utilities map[string]float64, weights map[string]float64, cands []scoredCandidate,
+) ai.DecisionRecord {
+	if utilities == nil {
+		utilities = map[string]float64{}
+	}
+	if weights == nil {
+		weights = map[string]float64{}
+	}
+	candidateList := make([]any, 0, len(cands))
+	for _, c := range cands {
+		candidateList = append(candidateList, map[string]any{"id": c.id, "utility": c.u})
+	}
+	return ai.DecisionRecord{
+		BoxerID:       domain.BoxerID(boxerID),
+		DecidedAt:     now,
+		Subsystem:     ai.SubsystemMatchmaking,
+		EngineVersion: matchmaking.Version,
+		Seed:          ai.SeedAt(domain.BoxerID(boxerID), now),
+		Action:        action,
+		Utilities:     utilities,
+		Inputs: map[string]any{
+			"opponent_id":     opponentID,
+			"reason":          reason,
+			"candidate_count": len(cands),
+			"weights":         weights,
+			"candidates":      candidateList,
+			"anchor":          fmt.Sprintf("mm-%d-%d", boxerID, now.AsTime().UTC().Unix()/3600),
+		},
+	}
+}
+
+// log appends the decision row and returns the outcome; a failed log fails
+// the run (the decision either fully takes effect or neither does — the row
+// is the whole effect here).
+func (s *MatchmakingService) log(ctx context.Context, rec ai.DecisionRecord, out Outcome) (Outcome, error) {
+	if err := s.decisions.RecordDecision(ctx, rec); err != nil {
+		return Outcome{}, fmt.Errorf("matchmaking: log decision %d: %w", int(rec.BoxerID), err)
+	}
+	return out, nil
+}
+
+// scoredFromUtilities converts the engine's Utilities map (id-string keys)
+// into a stable id-ascending candidate vector for the decision log.
+func scoredFromUtilities(utilities map[string]float64) []scoredCandidate {
+	ids := make([]int, 0, len(utilities))
+	for id := range utilities {
+		if v, err := strconv.Atoi(id); err == nil {
+			ids = append(ids, v)
+		}
+	}
+	sort.Ints(ids)
+	out := make([]scoredCandidate, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, scoredCandidate{id: id, u: utilities[fmt.Sprintf("%d", id)]})
+	}
+	return out
+}
+
+// rivalTargetIDs collects the boxer ids targeted by active rival_challenge
+// goals.
+func rivalTargetIDs(goals []model.Goal) map[int]bool {
+	out := map[int]bool{}
+	for _, g := range goals {
+		if g.Type != "rival_challenge" {
+			continue
+		}
+		if id, ok := paramInt(g.Params["boxer_id"]); ok {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+// topRankTarget returns the rank from the highest-priority active
+// rank_target goal (0 when none).
+func topRankTarget(goals []model.Goal) int {
+	bestPriority := -1.0
+	target := 0
+	for _, g := range goals {
+		if g.Type != "rank_target" {
+			continue
+		}
+		rank, ok := paramInt(g.Params["rank"])
+		if !ok {
+			continue
+		}
+		if g.Priority > bestPriority {
+			bestPriority = g.Priority
+			target = rank
+		}
+	}
+	return target
+}
+
+// paramInt coerces a JSONB scalar (int, int64, float64, json.Number) to int.
+func paramInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		return int(n), true
+	case json.Number:
+		i, err := n.Int64()
+		if err != nil {
+			return 0, false
+		}
+		return int(i), true
+	}
+	return 0, false
+}
