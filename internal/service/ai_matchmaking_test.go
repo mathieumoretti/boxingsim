@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -395,5 +396,71 @@ func TestRun_NoEligibleCandidatesLogsSkip(t *testing.T) {
 	}
 	if row.Reason != outcome.Reason {
 		t.Fatalf("logged reason = %q, want %q", row.Reason, outcome.Reason)
+	}
+}
+
+func TestRunBatch_BoundedOrder(t *testing.T) {
+	t.Parallel()
+	database := setupMatchmakingTest(t)
+	aiUserID := createAIUser(t, database)
+	var ids []int
+	for _, name := range []string{"MM Batch A", "MM Batch B", "MM Batch C", "MM Batch D"} {
+		id := createAIBoxer(t, database, aiUserID, name, 10, 0, 100)
+		addPersona(t, database, id, 50, 50)
+		addGoal(t, database, id, "rank_target", map[string]any{"criterion": "overall", "rank": 5})
+		ids = append(ids, id)
+	}
+	sort.Ints(ids) // serial ids, but sort defensively
+	svc := newMatchmakingService(t, database)
+
+	outcomes, err := svc.RunBatch(context.Background(), ids, matchmakingNow, 2)
+	if err != nil {
+		t.Fatalf("RunBatch: %v", err)
+	}
+	if len(outcomes) != 2 {
+		t.Fatalf("len(outcomes) = %d, want 2 (maxPerRun cap)", len(outcomes))
+	}
+	if outcomes[0].BoxerID != ids[0] || outcomes[1].BoxerID != ids[1] {
+		t.Fatalf("processed [%d, %d], want the two lowest ids [%d, %d] in order",
+			outcomes[0].BoxerID, outcomes[1].BoxerID, ids[0], ids[1])
+	}
+	for _, o := range outcomes {
+		if o.OpponentID == 0 {
+			t.Fatalf("boxer %d: no selection (reason %q), expected a ready pick", o.BoxerID, o.Reason)
+		}
+	}
+}
+
+func TestRunBatch_ErrorIsolation(t *testing.T) {
+	t.Parallel()
+	database := setupMatchmakingTest(t)
+	aiUserID := createAIUser(t, database)
+	subject, _ := readyPair(t, database, aiUserID)
+	svc := newMatchmakingService(t, database)
+
+	outcomes, err := svc.RunBatch(context.Background(), []int{999999, subject}, matchmakingNow, 0)
+	if err != nil {
+		t.Fatalf("RunBatch: %v", err)
+	}
+	if len(outcomes) != 2 {
+		t.Fatalf("len(outcomes) = %d, want 2 (a per-boxer error must not abort the batch)", len(outcomes))
+	}
+	byID := map[int]Outcome{}
+	for _, o := range outcomes {
+		byID[o.BoxerID] = o
+	}
+	failed, ok := byID[999999]
+	if !ok {
+		t.Fatal("no outcome for the missing boxer 999999")
+	}
+	if failed.Reason != "error" {
+		t.Fatalf("missing boxer Reason = %q, want error", failed.Reason)
+	}
+	good, ok := byID[subject]
+	if !ok {
+		t.Fatal("no outcome for the ready subject")
+	}
+	if good.OpponentID == 0 {
+		t.Fatalf("subject OpponentID = 0 (reason %q), want a selection", good.Reason)
 	}
 }

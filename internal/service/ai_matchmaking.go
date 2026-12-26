@@ -229,6 +229,33 @@ func (s *MatchmakingService) Run(ctx context.Context, boxerID int, now domain.Ga
 	return s.log(ctx, rec, outcome)
 }
 
+// RunBatch runs Run for the given boxers, in ascending id order, processing
+// at most maxPerRun when maxPerRun > 0 (0 = no cap). A per-boxer error is
+// warn-logged and recorded as Outcome{BoxerID: id, Reason: "error"} without
+// aborting the batch; RunBatch itself only errors when there is nothing to
+// process.
+func (s *MatchmakingService) RunBatch(ctx context.Context, boxerIDs []int, now domain.GameTime, maxPerRun int) ([]Outcome, error) {
+	if len(boxerIDs) == 0 {
+		return nil, fmt.Errorf("matchmaking: no boxers to process")
+	}
+	ids := make([]int, len(boxerIDs))
+	copy(ids, boxerIDs)
+	sort.Ints(ids)
+	if maxPerRun > 0 && len(ids) > maxPerRun {
+		ids = ids[:maxPerRun]
+	}
+	outcomes := make([]Outcome, 0, len(ids))
+	for _, id := range ids {
+		outcome, err := s.Run(ctx, id, now)
+		if err != nil {
+			s.logger.Warn("matchmaking: run failed", "boxer_id", id, "error", err)
+			outcome = Outcome{BoxerID: id, Reason: "error"}
+		}
+		outcomes = append(outcomes, outcome)
+	}
+	return outcomes, nil
+}
+
 // hasUpcomingFight reports whether the boxer has a scheduled or in-progress
 // fight at or after now (mirrors ConditionService.upcomingFightHours).
 func (s *MatchmakingService) hasUpcomingFight(ctx context.Context, boxerID int, now time.Time) bool {
