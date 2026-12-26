@@ -88,6 +88,26 @@ func (p Pagination) Offset() int {
 	return (p.Page - 1) * p.Limit
 }
 
+// Slice returns the page-sized slice of items for pagination p and whether a
+// further page exists. It is the in-memory counterpart of p.Offset(): callers
+// that have already fetched a bounded result set (e.g. a merged timeline)
+// avoid an extra COUNT(*) query by slicing locally.
+//
+// It is a package-level function because Go does not allow type parameters
+// on methods. Out-of-range pages return an empty page with hasNext = false;
+// an empty (nil) input always yields an empty page.
+func Slice[T any](p Pagination, items []T) (page []T, hasNext bool) {
+	offset := p.Offset()
+	if offset >= len(items) {
+		return []T{}, false
+	}
+	end := offset + p.Limit
+	if end > len(items) {
+		end = len(items)
+	}
+	return items[offset:end], end < len(items)
+}
+
 // IsValid returns true if the pagination parameters are valid.
 func (p Pagination) IsValid() bool {
 	return p.Page >= MinPage && p.Limit >= MinLimit && p.Limit <= MaxLimit
