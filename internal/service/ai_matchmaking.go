@@ -113,12 +113,12 @@ func (s *MatchmakingService) Run(ctx context.Context, boxerID int, now domain.Ga
 		// the rest are game-time columns checked against the caller's game time.
 		wallNow := time.Now()
 		ok, availReason := availability.Check(availability.Input{
-			RetiredAt:          boxer.RetiredAt,
-			FatigueScore:       boxer.FatigueScore,
-			Health:             boxer.Health,
+			RetiredAt:           boxer.RetiredAt,
+			FatigueScore:        boxer.FatigueScore,
+			Health:              boxer.Health,
 			ForcedRecoveryUntil: boxer.ForcedRecoveryUntil,
-			Now:                nowTime,
-			UpcomingFight:      s.hasUpcomingFight(ctx, boxerID, nowTime),
+			Now:                 nowTime,
+			UpcomingFight:       s.hasUpcomingFight(ctx, boxerID, nowTime),
 		})
 		if ok && boxer.ForcedRestUntil != nil && wallNow.Before(*boxer.ForcedRestUntil) {
 			ok, availReason = false, availability.ReasonForcedRest

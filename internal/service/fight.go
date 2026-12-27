@@ -101,12 +101,12 @@ func (s *FightService) BookFight(ctx context.Context, boxer1ID int,
 			// retired_at / forced_recovery_until are game-time columns and check
 			// against gameTime.
 			ok, reason := availability.Check(availability.Input{
-				RetiredAt:          boxer.RetiredAt,
-				FatigueScore:       boxer.FatigueScore,
-				Health:             boxer.Health,
+				RetiredAt:           boxer.RetiredAt,
+				FatigueScore:        boxer.FatigueScore,
+				Health:              boxer.Health,
 				ForcedRecoveryUntil: boxer.ForcedRecoveryUntil,
-				Now:                gameTime,
-				UpcomingFight:      inUse,
+				Now:                 gameTime,
+				UpcomingFight:       inUse,
 			})
 			if ok && boxer.ForcedRestUntil != nil && wallNow.Before(*boxer.ForcedRestUntil) {
 				ok, reason = false, availability.ReasonForcedRest

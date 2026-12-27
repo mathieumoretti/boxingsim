@@ -23,7 +23,7 @@ const (
 // its historical names (service.MinHealthThreshold, service.ExhaustionThreshold)
 // so existing callers keep compiling; change them here only.
 const (
-	MinHealthThreshold   = 30.0 // health below this is unsafe to fight
+	MinHealthThreshold  = 30.0 // health below this is unsafe to fight
 	ExhaustionThreshold = 80.0 // fatigue at/above this forces rest
 )
 
@@ -31,13 +31,13 @@ const (
 // UpcomingFight is caller-supplied (a scheduled/in_progress fight at or after
 // Now) because only the store knows it.
 type Input struct {
-	RetiredAt          *time.Time
-	ForcedRestUntil    *time.Time
+	RetiredAt           *time.Time
+	ForcedRestUntil     *time.Time
 	ForcedRecoveryUntil *time.Time
-	FatigueScore       float64
-	Health             float64
-	Now                time.Time // current game time
-	UpcomingFight      bool
+	FatigueScore        float64
+	Health              float64
+	Now                 time.Time // current game time
+	UpcomingFight       bool
 }
 
 // Check reports whether the boxer is available to fight and, if not, the first

@@ -63,7 +63,7 @@ func TestCheck_FirstMissWins(t *testing.T) {
 	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
 	in := base(now)
 	restEnd := now.Add(time.Hour)
-	in.RetiredAt = &now       // retired (first)
+	in.RetiredAt = &now           // retired (first)
 	in.ForcedRestUntil = &restEnd // forced_rest (second)
 	in.FatigueScore = ExhaustionThreshold
 

@@ -135,12 +135,12 @@ func (h *BoxerHandler) enrichBoxerResponse(ctx context.Context, boxer *model.Box
 			}
 		}
 		ok, reason := availability.Check(availability.Input{
-			RetiredAt:          boxer.RetiredAt,
-			FatigueScore:       boxer.FatigueScore,
-			Health:             boxer.Health,
+			RetiredAt:           boxer.RetiredAt,
+			FatigueScore:        boxer.FatigueScore,
+			Health:              boxer.Health,
 			ForcedRecoveryUntil: boxer.ForcedRecoveryUntil,
-			Now:                nowGT,
-			UpcomingFight:      upcoming,
+			Now:                 nowGT,
+			UpcomingFight:       upcoming,
 		})
 		if ok && boxer.ForcedRestUntil != nil && time.Now().Before(*boxer.ForcedRestUntil) {
 			ok, reason = false, availability.ReasonForcedRest

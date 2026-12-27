@@ -98,8 +98,8 @@ type BoxerResponse struct {
 	NextAction            *NextAction `json:"next_action"` // nil when no pending train/rest plan (MAT-186)
 	// Availability verdict for AI boxers (MAT-191), computed by the shared
 	// domain predicate. Nil for player boxers — additive, no client breakage.
-	Available         *bool   `json:"available,omitempty"`
-	UnavailableReason *string `json:"unavailable_reason,omitempty"`
+	Available         *bool     `json:"available,omitempty"`
+	UnavailableReason *string   `json:"unavailable_reason,omitempty"`
 	CreatedAt         time.Time `json:"created_at"`
 	UpdatedAt         time.Time `json:"updated_at"`
 }

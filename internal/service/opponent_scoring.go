@@ -17,11 +17,11 @@ const (
 	WeightStyleVariety = 0.10 // 10% - Fighting style diversity bonus
 
 	// Score thresholds
-	MaxLevelDifference   = 10 // Beyond this, match is considered unfair
-	WarnLevelDifference  = 5  // Warning threshold for level difference
+	MaxLevelDifference   = 10                              // Beyond this, match is considered unfair
+	WarnLevelDifference  = 5                               // Warning threshold for level difference
 	MinHealthThreshold   = availability.MinHealthThreshold // canonical (MAT-191)
-	IdealMatchScore      = 0.85 // Score above this is considered an ideal match
-	AcceptableMatchScore = 0.60 // Score above this is acceptable
+	IdealMatchScore      = 0.85                            // Score above this is considered an ideal match
+	AcceptableMatchScore = 0.60                            // Score above this is acceptable
 )
 
 // OpponentScore represents the scoring breakdown for an opponent match.
