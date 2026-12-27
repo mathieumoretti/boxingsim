@@ -217,6 +217,14 @@ func main() {
 		cfg.Condition.MaxTrainHours, cfg.Condition.MinRestHours, cfg.Condition.MaxRestHours,
 		cfg.Condition.TrainEnergyFloor, cfg.Condition.FightLeadHours, *lg)
 
+	// MAT-190: Initialize the AI fight-scheduling driver (autonomous
+	// AI-vs-AI booking built on MAT-189's matchmaking engine).
+	matchmakingService := service.NewMatchmakingService(
+		db.DB, boxerStore, store.NewPersonaStore(db.DB), store.NewGoalStore(db.DB),
+		fightStore, rankingsStore, *lg)
+	schedulingService := service.NewAISchedulingService(
+		matchmakingService, boxerStore, fightStore, eventStore, db.DB, cfg.AIScheduling, *lg)
+
 	// Initialize event processor (for scheduled events)
 	eventProcessor := service.NewEventProcessor(eventStore, boxerStore, fightSvc, fatigueService, recoveryService, *lg) // MAT-154: Inject recovery service for health restoration
 	eventProcessor.SetDevelopmentService(developmentService)                                                            // MAT-183
@@ -244,7 +252,7 @@ func main() {
 
 	// Start the worker loop with configurable poll interval
 	pollInterval := time.Duration(cfg.Worker.PollIntervalMS) * time.Millisecond
-	startWorkerLoop(ctx, db, worldClock, eventStore, eventProcessor, trainingService, developmentService, conditionService, lg, pollInterval)
+	startWorkerLoop(ctx, db, worldClock, eventStore, eventProcessor, trainingService, developmentService, conditionService, schedulingService, lg, pollInterval)
 
 	lg.Info("World worker shutdown complete")
 }
@@ -266,6 +274,7 @@ func startWorkerLoop(
 	trainingService *service.TrainingService,
 	developmentService *service.DevelopmentService,
 	conditionService *service.ConditionService,
+	schedulingService *service.AISchedulingService,
 	lg *logger.Logger,
 	pollInterval time.Duration,
 ) {
@@ -314,6 +323,16 @@ func startWorkerLoop(
 					lg.Warn("Failed to ensure condition events", "error", serr.Error())
 				} else if created > 0 {
 					lg.Info("Scheduled condition events", "created", created, "game_time", gameTime.Format("2006-01-02 15:04:05"))
+				}
+			}
+
+			// MAT-190: book autonomous AI-vs-AI fights (idempotent per anchor,
+			// bounded per tick). Books zero on a same-anchor re-run.
+			if schedulingService != nil {
+				if booked, serr := schedulingService.EnsureEvents(ctx, domain.FromTime(gameTime)); serr != nil {
+					lg.Warn("Failed to schedule AI fights", "error", serr.Error())
+				} else if booked > 0 {
+					lg.Info("Scheduled AI fights", "booked", booked, "game_time", gameTime.Format("2006-01-02 15:04:05"))
 				}
 			}
 

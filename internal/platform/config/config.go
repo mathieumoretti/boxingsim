@@ -9,19 +9,20 @@ import (
 
 // Config represents the complete application configuration.
 type Config struct {
-	Database    DatabaseConfig    `mapstructure:"database"`
-	Redis       RedisConfig       `mapstructure:"redis"`
-	JWT         JWTConfig         `mapstructure:"jwt"`
-	Server      ServerConfig      `mapstructure:"server"`
-	Logging     LoggingConfig     `mapstructure:"logging"`
-	Worker      WorkerConfig      `mapstructure:"worker"`
-	Fight       FightConfig       `mapstructure:"fight"`
-	Events      EventsConfig      `mapstructure:"events"`
-	Development DevelopmentConfig `mapstructure:"development"`
-	Goals       GoalsConfig       `mapstructure:"goals"`
-	Condition   ConditionConfig   `mapstructure:"condition"`
-	WorldEvents WorldEventsConfig `mapstructure:"world_events"`
-	Snapshot    SnapshotConfig    `mapstructure:"snapshot"`
+	Database     DatabaseConfig     `mapstructure:"database"`
+	Redis        RedisConfig        `mapstructure:"redis"`
+	JWT          JWTConfig          `mapstructure:"jwt"`
+	Server       ServerConfig       `mapstructure:"server"`
+	Logging      LoggingConfig      `mapstructure:"logging"`
+	Worker       WorkerConfig       `mapstructure:"worker"`
+	Fight        FightConfig        `mapstructure:"fight"`
+	Events       EventsConfig       `mapstructure:"events"`
+	Development  DevelopmentConfig  `mapstructure:"development"`
+	Goals        GoalsConfig        `mapstructure:"goals"`
+	Condition    ConditionConfig    `mapstructure:"condition"`
+	AIScheduling AISchedulingConfig `mapstructure:"ai_scheduling"`
+	WorldEvents  WorldEventsConfig  `mapstructure:"world_events"`
+	Snapshot     SnapshotConfig     `mapstructure:"snapshot"`
 }
 
 // DevelopmentConfig holds the AI boxer development engine settings (MAT-183).
@@ -47,6 +48,18 @@ type ConditionConfig struct {
 	MaxRestHours     int     `mapstructure:"max_rest_hours"`     // Upper bound on a rest period (default: 24)
 	TrainEnergyFloor float64 `mapstructure:"train_energy_floor"` // Min energy to still train (default: 30)
 	FightLeadHours   float64 `mapstructure:"fight_lead_hours"`   // Min lead time before a fight to still train (default: 24)
+}
+
+// AISchedulingConfig holds the AI fight-scheduling pacing settings (MAT-190):
+// how the AI circuit books bouts, kept distinct from the player
+// fight.min_schedule_hours. Zero-valued fields fall back to the defaults in
+// applyDefaults.
+type AISchedulingConfig struct {
+	MinGapDays        int     `mapstructure:"min_gap_days"`        // Min gap between a boxer's fights, game days (default: 14)
+	MaxConcurrent     int     `mapstructure:"max_concurrent"`      // Max scheduled/in_progress fights per boxer (default: 1)
+	MaxTotalScheduled int     `mapstructure:"max_total_scheduled"` // Cap on total scheduled AI fights (default: 50)
+	FightLeadHours    float64 `mapstructure:"fight_lead_hours"`    // How far ahead fights are scheduled, game hours (default: 72)
+	BatchPerTick      int     `mapstructure:"batch_per_tick"`      // Max boxers processed per worker tick (default: 20)
 }
 
 // WorldEventsConfig holds the world event importance rule table (MAT-181,
@@ -272,6 +285,23 @@ func applyDefaults(cfg *Config) {
 	}
 	if cfg.Condition.FightLeadHours == 0 {
 		cfg.Condition.FightLeadHours = 24.0 // Won't train within 24h of a fight
+	}
+
+	// AI fight-scheduling defaults (MAT-190)
+	if cfg.AIScheduling.MinGapDays == 0 {
+		cfg.AIScheduling.MinGapDays = 14 // A boxer fights at most ~every 2 weeks
+	}
+	if cfg.AIScheduling.MaxConcurrent == 0 {
+		cfg.AIScheduling.MaxConcurrent = 1 // At most one upcoming fight per boxer
+	}
+	if cfg.AIScheduling.MaxTotalScheduled == 0 {
+		cfg.AIScheduling.MaxTotalScheduled = 50 // Keep the AI calendar meaningful
+	}
+	if cfg.AIScheduling.FightLeadHours == 0 {
+		cfg.AIScheduling.FightLeadHours = 72.0 // Schedule fights ~3 days out
+	}
+	if cfg.AIScheduling.BatchPerTick == 0 {
+		cfg.AIScheduling.BatchPerTick = 20 // Bounded per worker tick
 	}
 
 	// Snapshot defaults (MAT-45)

@@ -54,6 +54,13 @@ condition:                    # AI condition manager (MAT-186)
   train_energy_floor: 30.0    # Won't train below this energy level
   fight_lead_hours: 24.0      # Won't train within this many hours of a scheduled fight
 
+ai_scheduling:                # AI fight scheduling pacing (MAT-190)
+  min_gap_days: 14            # Min gap between a boxer's fights (game days)
+  max_concurrent: 1           # Max scheduled/in_progress fights per boxer
+  max_total_scheduled: 50     # Cap on total scheduled AI fights
+  fight_lead_hours: 72.0      # How far ahead AI fights are scheduled (game hours)
+  batch_per_tick: 20          # Max boxers processed per worker tick
+
 world_events:                 # World event importance rule table (MAT-181, ADR-010 §7)
   upset_min_rank_gap: 3       # A win by a boxer ranked 3+ places lower is a major upset
   rank_movement_top_n: 10     # Entering/leaving the top 10 is a major rank movement

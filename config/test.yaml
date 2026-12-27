@@ -41,3 +41,10 @@ condition:                    # AI condition manager (MAT-186)
   max_rest_hours: 24
   train_energy_floor: 30.0
   fight_lead_hours: 24.0
+
+ai_scheduling:                # AI fight scheduling pacing (MAT-190)
+  min_gap_days: 14
+  max_concurrent: 1
+  max_total_scheduled: 50
+  fight_lead_hours: 72.0
+  batch_per_tick: 20
