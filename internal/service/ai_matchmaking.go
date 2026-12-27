@@ -106,18 +106,23 @@ func (s *MatchmakingService) Run(ctx context.Context, boxerID int, now domain.Ga
 		persona = p
 	}
 	if reason == "" {
-		// Single availability predicate (MAT-191): retired / forced rest /
-		// forced recovery / upcoming fight / fatigued / unhealthy, first miss
-		// wins. Reason values are unchanged from the previous inline gate.
+		// Single availability predicate (MAT-191): retired / forced recovery /
+		// upcoming fight / fatigued / unhealthy, first miss wins. Reason values
+		// are unchanged from the previous inline gate. Clock split per MAT-96:
+		// forced_rest_until is a wall-clock deadline checked against wall now;
+		// the rest are game-time columns checked against the caller's game time.
+		wallNow := time.Now()
 		ok, availReason := availability.Check(availability.Input{
 			RetiredAt:          boxer.RetiredAt,
-			ForcedRestUntil:    boxer.ForcedRestUntil,
-			ForcedRecoveryUntil: boxer.ForcedRecoveryUntil,
 			FatigueScore:       boxer.FatigueScore,
 			Health:             boxer.Health,
+			ForcedRecoveryUntil: boxer.ForcedRecoveryUntil,
 			Now:                nowTime,
 			UpcomingFight:      s.hasUpcomingFight(ctx, boxerID, nowTime),
 		})
+		if ok && boxer.ForcedRestUntil != nil && wallNow.Before(*boxer.ForcedRestUntil) {
+			ok, availReason = false, availability.ReasonForcedRest
+		}
 		if !ok {
 			reason = string(availReason)
 		}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mormm/boxing/internal/availability"
 	boxerdb "github.com/mormm/boxing/internal/db"
 	"github.com/mormm/boxing/internal/domain"
 	"github.com/mormm/boxing/internal/model"
@@ -82,29 +83,40 @@ func (s *FightService) BookFight(ctx context.Context, boxer1ID int,
 		return fmt.Errorf("boxer does not exist: ID %d", boxer2ID)
 	}
 
-	// Check if boxers are in active fights using fightStore
-	inUse, _ := s.fightStore.BoxerInFight(ctx, domain.BoxerID(boxer1ID))
-	if inUse {
-		return fmt.Errorf("%w: boxer %d is currently involved in another fight", store.ErrBoxerInUse, boxer1ID)
-	}
-
-	inUse2, _ := s.fightStore.BoxerInFight(ctx, domain.BoxerID(boxer2ID))
-	if inUse2 {
-		return fmt.Errorf("%w: boxer %d is currently involved in another fight", store.ErrBoxerInUse, boxer2ID)
-	}
-
-	// Check if boxers can fight (health and recovery status) - MAT-156
-	if s.recoveryService != nil && s.worldClockModel != nil && s.db != nil {
-		gameTime, _ := s.worldClockModel.GetCurrentGameTime(ctx, s.db)
-
-		canFight1, err1 := s.recoveryService.CheckCanFight(boxer1, gameTime)
-		if !canFight1 {
-			return fmt.Errorf("boxer %d cannot fight: %s", boxer1ID, err1)
+	// Availability gate (MAT-191): one shared predicate for both boxers —
+	// retired, forced rest/recovery, upcoming fight, exhausted, unhealthy.
+	// Replaces the former BoxerInFight + RecoveryService.CheckCanFight pair;
+	// reason codes travel in the error message for API/logging use.
+	if s.worldClockModel != nil && s.db != nil {
+		gameTime, gerr := s.worldClockModel.GetCurrentGameTime(ctx, s.db)
+		if gerr != nil {
+			return fmt.Errorf("failed to get current game time: %w", gerr)
 		}
-
-		canFight2, err2 := s.recoveryService.CheckCanFight(boxer2, gameTime)
-		if !canFight2 {
-			return fmt.Errorf("boxer %d cannot fight: %s", boxer2ID, err2)
+		wallNow := time.Now()
+		for _, boxer := range []*model.Boxer{boxer1, boxer2} {
+			inUse, _ := s.fightStore.BoxerInFight(ctx, domain.BoxerID(boxer.ID))
+			// Clock split per MAT-96: forced_rest_until is a wall-clock deadline
+			// (ScheduleForcedRestHours writes real time; the handler's training
+			// gate compares it against real time too), checked against wall now.
+			// retired_at / forced_recovery_until are game-time columns and check
+			// against gameTime.
+			ok, reason := availability.Check(availability.Input{
+				RetiredAt:          boxer.RetiredAt,
+				FatigueScore:       boxer.FatigueScore,
+				Health:             boxer.Health,
+				ForcedRecoveryUntil: boxer.ForcedRecoveryUntil,
+				Now:                gameTime,
+				UpcomingFight:      inUse,
+			})
+			if ok && boxer.ForcedRestUntil != nil && wallNow.Before(*boxer.ForcedRestUntil) {
+				ok, reason = false, availability.ReasonForcedRest
+			}
+			if !ok {
+				if reason == availability.ReasonUpcomingFight {
+					return fmt.Errorf("%w: boxer %d is currently involved in another fight (%s)", store.ErrBoxerInUse, boxer.ID, reason)
+				}
+				return fmt.Errorf("boxer %d cannot fight: %s", boxer.ID, reason)
+			}
 		}
 	}
 
