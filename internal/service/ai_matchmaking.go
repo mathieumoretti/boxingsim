@@ -154,6 +154,7 @@ func (s *MatchmakingService) Run(ctx context.Context, boxerID int, now domain.Ga
 		MinLevel:      boxer.Level - 5,
 		MaxLevel:      boxer.Level + 5,
 		MaxResults:    50,
+		Now:           nowTime, // game time for availability gating (MAT-191)
 	})
 	if err != nil {
 		// An empty level band is a skip, not a failure: the boxer simply has

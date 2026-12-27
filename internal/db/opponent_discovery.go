@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/mormm/boxing/internal/availability"
 	"github.com/mormm/boxing/internal/model"
 )
 
@@ -23,6 +25,11 @@ type OpponentFilter struct {
 	MinHealth      float64 // Minimum health threshold (default: 30)
 	MaxResults     int     // Limit results (default: 50)
 	PreferRankings bool    // Sort by ranking tier proximity
+	// Now is the current game time. It gates the availability condition clauses
+	// (forced rest/recovery deadlines, fatigue) and the is_active_rest flag —
+	// never wall-clock (MAT-191/MAT-209). Zero disables them; callers that set
+	// AvailableOnly must supply it.
+	Now time.Time
 }
 
 // ApplyDefaults sets default values for unset filter fields based on the boxer's stats.
@@ -141,20 +148,28 @@ func FindOpponents(db *sql.DB, boxerID int, filter OpponentFilter) ([]*RankedOpp
 
 // buildOpponentQuery constructs the SQL query based on filter criteria.
 // boxerLevel is passed as a parameter to avoid correlated subqueries (MAT-132 performance fix).
-func buildOpponentQuery(filter OpponentFilter, boxerLevel int) (string, []interface{}) {
-	var params []interface{}
+func buildOpponentQuery(filter OpponentFilter, boxerLevel int) (string, []any) {
+	var params []any
+
+	// $1 — current game time for the is_active_rest flag (MAT-191); nil when
+	// unset so the EXISTS subquery skips the comparison. Game time only, never
+	// wall-clock NOW() (MAT-209 class bug).
+	params = append(params, any(nil))
+	if !filter.Now.IsZero() {
+		params[0] = filter.Now
+	}
 
 	// Add base parameters
-	params = append(params, filter.BoxerID) // $1 - boxerID for exclusion
-	params = append(params, boxerLevel)     // $2 - boxer's level for level_difference calculation (MAT-132)
-	boxerIDParam := "$1"
-	boxerLevelParam := "$2"
+	params = append(params, filter.BoxerID) // $2 - boxerID for exclusion
+	params = append(params, boxerLevel)     // $3 - boxer's level for level_difference calculation (MAT-132)
+	boxerIDParam := "$2"
+	boxerLevelParam := "$3"
 
-	params = append(params, filter.MinLevel) // $3 - min level
-	minLevelParam := "$3"
+	params = append(params, filter.MinLevel) // $4 - min level
+	minLevelParam := "$4"
 
-	params = append(params, filter.MaxLevel) // $4 - max level
-	maxLevelParam := "$4"
+	params = append(params, filter.MaxLevel) // $5 - max level
+	maxLevelParam := "$5"
 
 	var whereClauses []string
 
@@ -174,7 +189,7 @@ func buildOpponentQuery(filter OpponentFilter, boxerLevel int) (string, []interf
 
 	// Filter by health
 	if filter.HealthyOnly {
-		params = append(params, filter.MinHealth) // $5 - min health (if needed)
+		params = append(params, filter.MinHealth) // min health (if needed)
 		minHealthParam := fmt.Sprintf("$%d", len(params))
 		whereClauses = append(whereClauses, "b.health > "+minHealthParam)
 	}
@@ -188,6 +203,29 @@ func buildOpponentQuery(filter OpponentFilter, boxerLevel int) (string, []interf
 				AND f.status IN ('scheduled', 'in_progress')
 			)
 		`)
+
+		// Availability condition gating (MAT-191): mirror the domain predicate
+		// in SQL so unavailable boxers never surface as candidates. Game time
+		// only — Now is supplied by the caller, never NOW().
+		params = append(params, filter.Now) // forced-rest deadline
+		nowParam := fmt.Sprintf("$%d", len(params))
+		whereClauses = append(whereClauses, "(b.forced_rest_until IS NULL OR b.forced_rest_until <= "+nowParam+")")
+
+		params = append(params, filter.Now) // forced-recovery deadline
+		nowParam2 := fmt.Sprintf("$%d", len(params))
+		whereClauses = append(whereClauses, "(b.forced_recovery_until IS NULL OR b.forced_recovery_until <= "+nowParam2+")")
+
+		params = append(params, availability.ExhaustionThreshold)
+		fatigueParam := fmt.Sprintf("$%d", len(params))
+		whereClauses = append(whereClauses, "b.fatigue_score < "+fatigueParam)
+
+		// The predicate's canonical health floor always applies under
+		// availability gating (HealthyOnly's stricter `>` clause may add on
+		// top; together they are equivalent to the predicate's `< MinHealth`
+		// rejection).
+		params = append(params, availability.MinHealthThreshold)
+		healthParam := fmt.Sprintf("$%d", len(params))
+		whereClauses = append(whereClauses, "b.health >= "+healthParam)
 	}
 
 	// Filter AI vs human (user_id IS NULL for AI fighters)
@@ -211,7 +249,7 @@ func buildOpponentQuery(filter OpponentFilter, boxerLevel int) (string, []interf
 				SELECT 1 FROM scheduled_events se
 				WHERE se.boxer_id = b.id
 				AND se.event_type = 'rest'
-				AND se.event_time > NOW()
+				AND ($1::timestamptz IS NULL OR se.event_time > $1::timestamptz)
 				AND NOT se.processed
 			) AS is_active_rest
 		FROM boxers b

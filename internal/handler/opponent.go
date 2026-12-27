@@ -64,7 +64,7 @@ func (h *OpponentHandler) GetOpponents(w http.ResponseWriter, r *http.Request) {
 	filters := parseOpponentFilters(r.URL.Query())
 
 	// Get opponents
-	opponents, err := h.opponentDiscoveryService.FindOpponents(boxerID, filters)
+	opponents, err := h.opponentDiscoveryService.FindOpponents(r.Context(), boxerID, filters)
 	if err != nil {
 		if errors.Is(err, db.ErrNoOpponentsFound) {
 			pkgerrors.WriteJSON(w, http.StatusOK, ListOpponentsResponse{
@@ -126,7 +126,7 @@ func (h *OpponentHandler) GetBestMatch(w http.ResponseWriter, r *http.Request) {
 	filters := parseOpponentFilters(r.URL.Query())
 
 	// Find opponents
-	opponents, err := h.opponentDiscoveryService.FindOpponents(boxerID, filters)
+	opponents, err := h.opponentDiscoveryService.FindOpponents(r.Context(), boxerID, filters)
 	if err != nil {
 		if err == db.ErrNoOpponentsFound {
 			pkgerrors.WriteError(w, pkgerrors.NotFound("opponents"))
@@ -207,7 +207,7 @@ func (h *OpponentHandler) GetRandomOpponent(w http.ResponseWriter, r *http.Reque
 	}
 
 	// Find opponents
-	opponents, err := h.opponentDiscoveryService.FindOpponents(boxerID, filters)
+	opponents, err := h.opponentDiscoveryService.FindOpponents(r.Context(), boxerID, filters)
 	if err != nil {
 		if err == db.ErrNoOpponentsFound {
 			pkgerrors.WriteError(w, pkgerrors.NotFound("opponents"))

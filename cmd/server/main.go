@@ -108,7 +108,7 @@ func main() {
 		trainingService = service.NewTrainingService(boxerStore, trainingTypeStore, trainingSessionStore, scheduledEventStore, fatigueService, progressionService, worldClockModel, logger, dbConn.DB)
 		rankingsService = service.NewRankingsService(rankingsStore, redisClient.Client, logger)
 		careerService = service.NewCareerService(boxerStore, fightStore, store.NewWorldEventStore(dbConn.DB), store.NewPersonaStore(dbConn.DB), dbConn.DB, redisClient.Client, logger)
-		opponentDiscoveryService = service.NewOpponentDiscoveryService(dbConn.DB)
+		opponentDiscoveryService = service.NewOpponentDiscoveryService(dbConn.DB).WithWorldClock(worldClockModel)
 		// MAT-190: AI fight scheduling. The server only needs the calendar read
 		// (GetCalendar), so the matchmaking engine is not wired here (nil is safe
 		// for booking-only/calendar use).
