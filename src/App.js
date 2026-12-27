@@ -11,6 +11,7 @@ import FightBookingPage from './components/FightBookingPage';
 import TrainingPage from './components/TrainingPage';
 import BoxerProfile from './components/BoxerProfile';
 import BoxersList from './pages/BoxersList'; // MAT-122: New boxer list page
+import FightCalendarPage from './components/FightCalendarPage'; // MAT-196: World fight calendar
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { getToken, setToken, clearToken, getUser } from './utils/auth';
 
@@ -135,6 +136,16 @@ function App() {
           element={
             <ProtectedRoute>
               <TrainingPage user={currentUser} onLogout={handleLogout} />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* World Fight Calendar (MAT-196) */}
+        <Route
+          path="/calendar"
+          element={
+            <ProtectedRoute>
+              <FightCalendarPage />
             </ProtectedRoute>
           }
         />
