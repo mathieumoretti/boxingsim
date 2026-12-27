@@ -5,15 +5,21 @@
  * and player bookings, grouped by game day along a time rail. Data comes from
  * GET /world/fights; nothing is invented client-side. Navy-forward per
  * DESIGN.md: the calendar is premium world content, not an operational pane.
+ *
+ * Polling mirrors the Dashboard's world-time cadence (5s). Fights refetch only
+ * while the clock runs; a paused world freezes the schedule and says so.
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { fetchWorldFights } from '../api/world';
+import { fetchWorldFights, fetchWorldTime } from '../api/world';
 import LoadingSpinner from './ui/LoadingSpinner';
 import Badge from './ui/Badge';
 import { ErrorDisplay } from './ErrorDisplay';
 import { SkipLink } from './SkipLink';
+
+const POLL_INTERVAL_MS = 5000;
+const WINDOW_OPTIONS = [14, 30, 60];
 
 /**
  * Group fights by calendar day, preserving server order within each day and
@@ -99,27 +105,89 @@ function FightRow({ fight }) {
   );
 }
 
+function WindowControl({ value, onChange }) {
+  return (
+    <div className="flex gap-1 p-1 rounded-lg bg-white/5 border border-white/10" role="group" aria-label="Calendar window">
+      {WINDOW_OPTIONS.map((days) => (
+        <button
+          key={days}
+          type="button"
+          onClick={() => onChange(days)}
+          aria-pressed={value === days}
+          className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all duration-150 focus-visible:outline-2 focus-visible:outline-yellow-400 focus-visible:outline-offset-2 ${
+            value === days
+              ? 'bg-primary text-white'
+              : 'text-gray-400 hover:text-text-bright hover:bg-white/10'
+          }`}
+        >
+          {days} days
+        </button>
+      ))}
+    </div>
+  );
+}
+
 const FightCalendarPage = () => {
   const [calendar, setCalendar] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
+  const [clockRunning, setClockRunning] = useState(true);
+  const [gameTime, setGameTime] = useState(null);
+  const [windowDays, setWindowDays] = useState(WINDOW_OPTIONS[0]);
+  // Refs so the polling interval reads fresh values without re-subscribing.
+  const clockRunningRef = useRef(true);
+  const gameNowRef = useRef(null);
+  const inFlightRef = useRef(false);
 
-  const load = useCallback(async () => {
+  const loadFights = useCallback(async () => {
+    if (inFlightRef.current) return; // skip tick while a request is pending
+    inFlightRef.current = true;
     setIsLoading(true);
     setError('');
     try {
-      const data = await fetchWorldFights();
+      let params = {};
+      if (windowDays !== WINDOW_OPTIONS[0] && gameNowRef.current) {
+        const from = new Date(gameNowRef.current);
+        const to = new Date(from.getTime() + windowDays * 24 * 60 * 60 * 1000);
+        params = { from: from.toISOString(), to: to.toISOString() };
+      }
+      const data = await fetchWorldFights(params);
       setCalendar(data.data || { fights: [] });
     } catch (err) {
       setError(err.message || 'Failed to load the fight calendar');
     } finally {
+      inFlightRef.current = false;
       setIsLoading(false);
     }
-  }, []);
+  }, [windowDays]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    loadFights();
+  }, [loadFights]);
+
+  // World-clock tick: refresh game time always; refetch fights only while running.
+  useEffect(() => {
+    const tick = async () => {
+      try {
+        const world = await fetchWorldTime();
+        setClockRunning(Boolean(world.clock_running));
+        clockRunningRef.current = Boolean(world.clock_running);
+        if (world.current_game_time) {
+          setGameTime(world.current_game_time);
+          gameNowRef.current = world.current_game_time;
+        }
+      } catch {
+        // A failed clock read keeps the last known state; next tick retries.
+      }
+      if (clockRunningRef.current) {
+        loadFights();
+      }
+    };
+
+    tick();
+    const interval = setInterval(tick, POLL_INTERVAL_MS);
+    return () => clearInterval(interval);
+  }, [loadFights]);
 
   const groups = groupByGameDay(calendar?.fights || []);
 
@@ -127,26 +195,52 @@ const FightCalendarPage = () => {
     <main className="min-h-screen bg-gradient-to-br from-navy-dark to-navy-medium">
       <SkipLink />
       <div className="pt-[calc(64px+24px)] px-4 md:px-8 pb-12 max-w-3xl mx-auto">
-        <h1 className="text-xxl font-bold text-white mb-1">World Fight Calendar</h1>
-        <p className="text-sm text-gray-400 mb-8">
-          Upcoming fights across the world circuit{calendar ? `, ${calendar.from?.slice(0, 10)} → ${calendar.to?.slice(0, 10)}` : ''}.
-        </p>
+        <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-8">
+          <div>
+            <h1 className="text-xxl font-bold text-white mb-1">World Fight Calendar</h1>
+            <p className="text-sm text-gray-400">
+              {gameTime
+                ? `Game time ${new Date(gameTime).toLocaleString('en-US', { timeZone: 'UTC' })} UTC`
+                : 'The shared circuit, scheduled by the world.'}
+            </p>
+          </div>
+          <WindowControl value={windowDays} onChange={setWindowDays} />
+        </div>
 
-        {isLoading && <LoadingSpinner />}
+        {!clockRunning && (
+          <div
+            role="status"
+            className="flex items-center gap-2 p-3 mb-6 rounded-lg bg-warning/15 text-warning border border-warning/30 text-sm font-medium"
+          >
+            <span className="w-2 h-2 rounded-full bg-warning" aria-hidden="true"></span>
+            World paused — the schedule is frozen until the clock resumes.
+          </div>
+        )}
+
+        {isLoading && !calendar && <LoadingSpinner />}
 
         {!isLoading && error && (
-          <ErrorDisplay error={error} onRetry={load} title="Calendar unavailable" />
+          <ErrorDisplay error={error} onRetry={loadFights} title="Calendar unavailable" />
         )}
 
         {!isLoading && !error && groups.length === 0 && (
           <div className="text-center py-16">
-            <p className="text-text-bright font-medium mb-2">No fights scheduled in this window</p>
-            <p className="text-sm text-gray-400">The circuit is quiet — check back after the next scheduling run.</p>
+            <p className="text-text-bright font-medium mb-2">No fights scheduled in the next {windowDays} days</p>
+            <p className="text-sm text-gray-400 mb-6">The circuit is quiet — try a wider window or check back after the next scheduling run.</p>
+            {windowDays < WINDOW_OPTIONS[WINDOW_OPTIONS.length - 1] && (
+              <button
+                type="button"
+                onClick={() => setWindowDays(WINDOW_OPTIONS[WINDOW_OPTIONS.indexOf(windowDays) + 1])}
+                className="px-4 py-2 rounded-lg bg-primary text-white text-sm font-semibold hover:brightness-110 transition-all duration-150 focus-visible:outline-2 focus-visible:outline-yellow-400 focus-visible:outline-offset-2"
+              >
+                Widen to {WINDOW_OPTIONS[WINDOW_OPTIONS.indexOf(windowDays) + 1]} days
+              </button>
+            )}
           </div>
         )}
 
         {!isLoading && !error && groups.length > 0 && (
-          <div className="flex flex-col gap-10">
+          <div className={`flex flex-col gap-10 ${isLoading ? 'opacity-60 transition-opacity duration-200' : ''}`}>
             {groups.map((group) => (
               <section key={group.dayKey} aria-label={`Fights on ${group.dateLabel}`}>
                 <h2 className="text-lg font-semibold text-text-bright mb-4">{group.dateLabel}</h2>

@@ -3,7 +3,7 @@
  */
 
 import React from 'react';
-import { screen, within } from '@testing-library/react';
+import { screen, within, act } from '@testing-library/react';
 import renderWithProviders from '../test/render';
 import FightCalendarPage, { groupByGameDay } from './FightCalendarPage';
 
@@ -31,14 +31,43 @@ const fight = (overrides) => ({
   ...overrides,
 });
 
+const worldTimeResponse = (overrides) => ({
+  ok: true,
+  status: 200,
+  json: () => Promise.resolve({
+    current_game_time: '2026-12-27T00:00:00Z',
+    formatted_time: 'Dec 27, 2026',
+    clock_running: true,
+    ...overrides,
+  }),
+});
+
+/** fetch mock that answers /world/time and /world/fights distinctly. */
+function mockEndpoints({ fights = [], clockRunning = true } = {}) {
+  global.fetch.mockImplementation((url) => {
+    if (String(url).includes('/world/time')) {
+      return Promise.resolve(worldTimeResponse({ clock_running: clockRunning }));
+    }
+    return Promise.resolve(mockCalendarResponse(fights));
+  });
+}
+
+const fightCalls = () =>
+  global.fetch.mock.calls.filter(([url]) => String(url).includes('/world/fights'));
+
 describe('FightCalendarPage', () => {
   beforeEach(() => {
     global.fetch.mockReset();
     localStorage.clear();
+    jest.useRealTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
   });
 
   it('renders the page heading', async () => {
-    global.fetch.mockResolvedValue(mockCalendarResponse([]));
+    mockEndpoints();
     renderWithProviders(<FightCalendarPage />);
     expect(await screen.findByRole('heading', { name: /world fight calendar/i })).toBeInTheDocument();
   });
@@ -103,6 +132,87 @@ describe('FightCalendarPage', () => {
       renderWithProviders(<FightCalendarPage />);
 
       expect(await screen.findByText(/scheduled/i)).toBeInTheDocument();
+    });
+  });
+
+  describe('polling and paused state', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    it('refetches fights on each world-clock tick while running', async () => {
+      mockEndpoints({ fights: [fight({ id: 1 })] });
+      renderWithProviders(<FightCalendarPage />);
+
+      // Let the initial load settle.
+      await screen.findByRole('link', { name: /iron ida vs counter cal/i });
+      const initialCalls = fightCalls().length;
+      expect(initialCalls).toBeGreaterThanOrEqual(1);
+
+      // Two ticks → two more fight fetches (world-time also polls, which is fine).
+      await act(async () => { jest.advanceTimersByTime(5000); });
+      await act(async () => { jest.advanceTimersByTime(5000); });
+
+      expect(fightCalls().length).toBeGreaterThanOrEqual(initialCalls + 2);
+    });
+
+    it('shows a paused banner and stops refetching when the clock is paused; resumes on restart', async () => {
+      let running = false;
+      mockEndpoints({ fights: [fight({ id: 1 })], clockRunning: false });
+      // world-time answers follow the mutable `running` flag.
+      global.fetch.mockImplementation((url) => {
+        if (String(url).includes('/world/time')) {
+          return Promise.resolve(worldTimeResponse({ clock_running: running }));
+        }
+        return Promise.resolve(mockCalendarResponse([fight({ id: 1 })]));
+      });
+
+      renderWithProviders(<FightCalendarPage />);
+      await screen.findByRole('link', { name: /iron ida vs counter cal/i });
+      expect(await screen.findByRole('status')).toHaveTextContent(/world paused/i);
+
+      const callsWhilePaused = fightCalls().length;
+      await act(async () => { jest.advanceTimersByTime(10000); });
+      expect(fightCalls().length).toBe(callsWhilePaused);
+
+      // Clock resumes → next tick refetches.
+      running = true;
+      await act(async () => { jest.advanceTimersByTime(5000); });
+      expect(fightCalls().length).toBeGreaterThan(callsWhilePaused);
+    });
+  });
+
+  describe('window control', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    it('renders window pills with aria-pressed and defaults to 14 days', async () => {
+      mockEndpoints({ fights: [] });
+      renderWithProviders(<FightCalendarPage />);
+
+      const pill14 = await screen.findByRole('button', { name: /14 days/i });
+      expect(pill14).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('button', { name: /30 days/i })).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByRole('button', { name: /60 days/i })).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    it('widening to 30 days requests a window ~30 game days wide', async () => {
+      mockEndpoints({ fights: [] });
+      renderWithProviders(<FightCalendarPage />);
+
+      const pill30 = await screen.findByRole('button', { name: /30 days/i });
+      // Let the mount tick land first so gameNowRef is populated.
+      await act(async () => { jest.advanceTimersByTime(5000); });
+      await act(async () => { pill30.click(); });
+      await act(async () => { jest.advanceTimersByTime(0); });
+
+      const lastCall = fightCalls().at(-1)[0];
+      const url = new URL(lastCall, 'http://localhost');
+      const from = new Date(url.searchParams.get('from'));
+      const to = new Date(url.searchParams.get('to'));
+      expect((to - from) / (24 * 3600 * 1000)).toBeCloseTo(30, 0);
+      expect(pill30).toHaveAttribute('aria-pressed', 'true');
     });
   });
 
