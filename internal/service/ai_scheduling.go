@@ -293,3 +293,10 @@ func (s *AISchedulingService) EnsureEvents(ctx context.Context, now domain.GameT
 func (s *AISchedulingService) GetCalendar(ctx context.Context, from, to time.Time, limit int) ([]*model.Fight, error) {
 	return s.fightStore.GetScheduledInRange(ctx, from, to, limit)
 }
+
+// GetWorldCalendar returns the scheduled fights in [from, to] enriched with
+// boxer names and a player-involved flag (MAT-196). Same ordering and cap as
+// GetCalendar.
+func (s *AISchedulingService) GetWorldCalendar(ctx context.Context, from, to time.Time, limit int) ([]*model.WorldCalendarFight, error) {
+	return s.fightStore.GetWorldCalendar(ctx, from, to, limit)
+}

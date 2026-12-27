@@ -20,9 +20,9 @@ type stubCalendar struct {
 	gotLimit       int
 }
 
-func (s *stubCalendar) GetCalendar(ctx context.Context, from, to time.Time, limit int) ([]*model.Fight, error) {
+func (s *stubCalendar) GetWorldCalendar(ctx context.Context, from, to time.Time, limit int) ([]*model.WorldCalendarFight, error) {
 	s.gotFrom, s.gotTo, s.gotLimit = from, to, limit
-	return []*model.Fight{}, nil
+	return []*model.WorldCalendarFight{}, nil
 }
 
 // testNow is the fixed game-time anchor the tests resolve the default window
@@ -142,5 +142,77 @@ func TestWorldFights_BadFrom(t *testing.T) {
 	}
 	if body.Success {
 		t.Fatalf("success must be false on error; body=%s", w.Body.String())
+	}
+}
+
+// stubEnrichedCalendar returns one fixed enriched fight so the additive
+// payload can be asserted.
+type stubEnrichedCalendar struct{}
+
+func (s *stubEnrichedCalendar) GetWorldCalendar(ctx context.Context, from, to time.Time, limit int) ([]*model.WorldCalendarFight, error) {
+	scheduled := time.Date(2027, 1, 3, 20, 0, 0, 0, time.UTC)
+	return []*model.WorldCalendarFight{{
+		ID:             42,
+		Boxer1ID:       7,
+		Boxer2ID:       8,
+		Boxer1Name:     "Iron Ida",
+		Boxer2Name:     "Counter Cal",
+		Status:         "scheduled",
+		ScheduledTime:  &scheduled,
+		Round:          12,
+		PlayerInvolved: true,
+	}}, nil
+}
+
+// TestWorldFights_EnrichedPayloadAdditive pins MAT-196: fight entries carry the
+// new fields (boxer1_name, boxer2_name, player_involved) alongside the original
+// model.Fight fields (id, status, scheduled_time, round), so existing clients
+// keep working.
+func TestWorldFights_EnrichedPayloadAdditive(t *testing.T) {
+	h := NewWorldFightsHandler(&stubEnrichedCalendar{}, nil)
+	h.now = func(ctx context.Context) (time.Time, error) { return testNow(), nil }
+
+	req := httptest.NewRequest("GET", "/world/fights", nil)
+	w := httptest.NewRecorder()
+	h.GetFights(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+
+	var body struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Fights []map[string]any `json:"fights"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("bad JSON: %v; body=%s", err, w.Body.String())
+	}
+	if len(body.Data.Fights) != 1 {
+		t.Fatalf("len(fights) = %d, want 1; body=%s", len(body.Data.Fights), w.Body.String())
+	}
+	f := body.Data.Fights[0]
+
+	// Original fields intact.
+	if f["id"] != float64(42) {
+		t.Errorf("id = %v, want 42", f["id"])
+	}
+	if f["status"] != "scheduled" {
+		t.Errorf("status = %v, want scheduled", f["status"])
+	}
+	if f["scheduled_time"] != "2027-01-03T20:00:00Z" {
+		t.Errorf("scheduled_time = %v, want 2027-01-03T20:00:00Z", f["scheduled_time"])
+	}
+	if f["round"] != float64(12) {
+		t.Errorf("round = %v, want 12", f["round"])
+	}
+
+	// New fields present.
+	if f["boxer1_name"] != "Iron Ida" || f["boxer2_name"] != "Counter Cal" {
+		t.Errorf("names = %v/%v, want Iron Ida/Counter Cal", f["boxer1_name"], f["boxer2_name"])
+	}
+	if f["player_involved"] != true {
+		t.Errorf("player_involved = %v, want true", f["player_involved"])
 	}
 }
