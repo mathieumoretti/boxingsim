@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "src/components/FightCalendarPage.jsx"
+        ],
+        "createdAt": "2026-12-27T06:02:34.452Z",
+        "reason": "user confirmed - approved MAT-196 design doc specifies the player-involved accent border; user said GO 2026-12-27"
+      }
+    ]
+  }
+}
