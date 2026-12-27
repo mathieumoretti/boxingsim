@@ -18,6 +18,7 @@ const (
 	SubsystemMatchmaking       Subsystem = "matchmaking"
 	SubsystemCondition         Subsystem = "condition"
 	SubsystemRetirement        Subsystem = "retirement"
+	SubsystemFightExecution    Subsystem = "fight_execution" // MAT-194: AI fight execution in the worker
 )
 
 // One algorithm version per subsystem (semver). Bumping is a deliberate
@@ -30,6 +31,7 @@ const (
 	VersionMatchmaking       = "1.0.0"
 	VersionCondition         = "1.0.0"
 	VersionRetirement        = "1.0.0"
+	VersionFightExecution    = "1.0.0"
 )
 
 // ErrUnknownSubsystem is returned when an operation references a subsystem
@@ -40,7 +42,8 @@ var ErrUnknownSubsystem = errors.New("ai: unknown subsystem")
 func (s Subsystem) Valid() bool {
 	switch s {
 	case SubsystemPersonaGeneration, SubsystemDevelopment, SubsystemGoals,
-		SubsystemDecisionScoring, SubsystemMatchmaking, SubsystemCondition, SubsystemRetirement:
+		SubsystemDecisionScoring, SubsystemMatchmaking, SubsystemCondition, SubsystemRetirement,
+		SubsystemFightExecution:
 		return true
 	default:
 		return false
@@ -57,6 +60,7 @@ func AllSubsystems() []Subsystem {
 		SubsystemMatchmaking,
 		SubsystemCondition,
 		SubsystemRetirement,
+		SubsystemFightExecution,
 	}
 }
 
@@ -78,6 +82,8 @@ func Version(s Subsystem) (string, error) {
 		return VersionCondition, nil
 	case SubsystemRetirement:
 		return VersionRetirement, nil
+	case SubsystemFightExecution:
+		return VersionFightExecution, nil
 	default:
 		return "", ErrUnknownSubsystem
 	}

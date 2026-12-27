@@ -230,6 +230,8 @@ func main() {
 	eventProcessor.SetDevelopmentService(developmentService)                                                            // MAT-183
 	eventProcessor.SetGoalService(goalService)                                                                          // MAT-184
 	eventProcessor.SetConditionService(conditionService)                                                                // MAT-186
+	eventProcessor.SetFightStore(fightStore)                                                                            // MAT-194: cancel-on-simulation-failure
+	eventProcessor.SetDecisionService(service.NewDecisionService(db.DB))                                                // MAT-179/194: fight-execution decision log
 	goalService.SetWorldEvents(worldEventStore)                                                                         // MAT-181
 	goalService.SetNewsEmitter(newsEmitter)                                                                             // MAT-192
 

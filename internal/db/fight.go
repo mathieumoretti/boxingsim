@@ -198,7 +198,12 @@ func (n *NullJSONB) Scan(value interface{}) error {
 	default:
 		return fmt.Errorf("unsupported type: %T", value)
 	}
-	return json.Unmarshal(jsonBytes, &n.Value)
+	if err := json.Unmarshal(jsonBytes, &n.Value); err != nil {
+		return err
+	}
+	n.Null = false
+	n.IsValid = true
+	return nil
 }
 
 // FightHistoryWithOpponent represents a fight record with opponent name included.

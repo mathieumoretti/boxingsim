@@ -753,16 +753,11 @@ func (s *FightStore) CancelZombieFight(ctx context.Context, fightID domain.Fight
 		SET
 			status = 'cancelled',
 			updated_at = CURRENT_TIMESTAMP,
-			data = jsonb_set(
-				COALESCE(data, '{}'::jsonb),
-				'{cancellation_reason}',
-				to_jsonb($2)
-			),
-			data = jsonb_set(
-				data,
-				'{cancelled_at}',
-				to_jsonb(CURRENT_TIMESTAMP::text)
-			)
+			data = COALESCE(data, '{}'::jsonb) ||
+				jsonb_build_object(
+					'cancellation_reason', $2::text,
+					'cancelled_at', CURRENT_TIMESTAMP::text
+				)
 		WHERE id = $1 AND status = 'scheduled'`
 
 	result, err := s.db.ExecContext(ctx, query, int(fightID), reason)

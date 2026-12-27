@@ -44,7 +44,7 @@ func TestAllSubsystems_ClosedSet(t *testing.T) {
 	all := AllSubsystems()
 	want := []Subsystem{
 		"persona_generation", "development", "goals", "decision_scoring", "matchmaking",
-		"condition", "retirement",
+		"condition", "retirement", "fight_execution",
 	}
 	if len(all) != len(want) {
 		t.Fatalf("expected %d subsystems, got %d: %v", len(want), len(all), all)

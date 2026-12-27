@@ -115,12 +115,12 @@ func (s *EventCleanupService) processOldFailedEvent(ctx context.Context, event *
 		"error", eventMsg)
 
 	switch event.EventType {
-	case model.EventTypeFightSimulate:
+	case model.EventTypeFightSimulate, model.EventTypeCompetition:
+		// Both fight event types carry a fight that must be cancelled if the
+		// fight is still scheduled (MAT-194: competition is the live carrier;
+		// fight_simulate is the legacy alias).
 		return s.cleanupFightEvent(ctx, event, db)
 	case model.EventTypeTraining, model.EventTypeRest:
-		return s.cleanupTrainingOrRestEvent(ctx, event, db)
-	case model.EventTypeCompetition:
-		// Competition events can be marked as completed (no-op)
 		return s.cleanupTrainingOrRestEvent(ctx, event, db)
 	default:
 		// Unknown event types - mark as completed to prevent blocking
@@ -152,8 +152,8 @@ func (s *EventCleanupService) cleanupFightEvent(ctx context.Context, event *stor
 		return CleanupSkipped, nil
 	}
 
-	// Cancel the fight with auto-cleanup reason
-	reason := fmt.Sprintf("Auto-cleaned: fight_simulate event failed after %.0f hours", event.HoursOld)
+	// Cancel the fight with auto-cleanup reason (type-aware: competition or legacy fight_simulate)
+	reason := fmt.Sprintf("Auto-cleaned: %s event failed after %.0f hours", event.EventType, event.HoursOld)
 	if err := s.fightStore.CancelZombieFight(ctx, domain.FightID(*event.FightID), reason); err != nil {
 		if err == store.ErrFightNotFound {
 			s.logger.Debug("Fight not found during cancellation (already resolved)",
