@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mormm/boxing/internal/availability"
 	"github.com/mormm/boxing/internal/db"
 	"github.com/mormm/boxing/internal/domain"
 	"github.com/mormm/boxing/internal/model"
@@ -256,6 +257,23 @@ func TestRun_ReadinessGates(t *testing.T) {
 			reason: "unhealthy",
 			mutate: func(t *testing.T, database *sql.DB, subject int) {
 				setBoxer(t, database, subject, func(b *model.Boxer) { b.Health = 20 })
+			},
+		},
+		{
+			// Exactly at the canonical availability thresholds (MAT-191):
+			// fatigue == ExhaustionThreshold blocks, health == MinHealthThreshold
+			// passes the state check.
+			name:   "fatigued_at_exact_threshold",
+			reason: "fatigued",
+			mutate: func(t *testing.T, database *sql.DB, subject int) {
+				setBoxer(t, database, subject, func(b *model.Boxer) { b.FatigueScore = availability.ExhaustionThreshold })
+			},
+		},
+		{
+			name:   "unhealthy_at_exact_threshold",
+			reason: "unhealthy",
+			mutate: func(t *testing.T, database *sql.DB, subject int) {
+				setBoxer(t, database, subject, func(b *model.Boxer) { b.Health = availability.MinHealthThreshold - 1 })
 			},
 		},
 		{
