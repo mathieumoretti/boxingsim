@@ -90,6 +90,7 @@ func main() {
 	var rankingsService *service.RankingsService
 	var careerService *service.CareerService
 	var worldClockModel *model.WorldClockModel
+	var fightStore *store.FightStore
 	var opponentDiscoveryService *service.OpponentDiscoveryService
 	var schedulingService *service.AISchedulingService
 	if dbConn != nil {
@@ -99,7 +100,7 @@ func main() {
 		scheduledEventStore = store.NewScheduledEventStore(dbConn.DB)
 		consumableStore = store.NewConsumableStore(dbConn.DB)
 		rankingsStore = store.NewRankingsStore(dbConn.DB)
-		fightStore := store.NewFightStore(dbConn.DB)
+		fightStore = store.NewFightStore(dbConn.DB)
 		worldClockModel = model.NewWorldClockModel(logger)
 		recoveryService = service.NewRecoveryService(boxerStore, consumableStore, logger, dbConn.DB)
 		fightService = service.NewFightService(fightStore, boxerStore, scheduledEventStore, recoveryService, worldClockModel, cfg, dbConn.DB)
@@ -135,6 +136,7 @@ func main() {
 	if dbConn != nil {
 		boxerHandler = handler.NewBoxerHandler(boxerStore, scheduledEventStore, store.NewPersonaStore(dbConn.DB), store.NewGoalStore(dbConn.DB), dbConn.DB, time.Duration(cfg.Goals.MaxAgeDays)*24*time.Hour)
 		boxerHandler.SetTrainingSessionStore(trainingSessionStore) // MAT-186: read-only next_action projection
+		boxerHandler.SetAvailabilityDeps(fightStore, worldClockModel) // MAT-191: available flag for AI boxers
 		trainingHandler = handler.NewTrainingHandler(
 			boxerStore,
 			trainingTypeStore,
