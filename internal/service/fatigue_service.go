@@ -8,6 +8,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/mormm/boxing/internal/availability"
 	"github.com/mormm/boxing/internal/domain"
 	"github.com/mormm/boxing/internal/model"
 	"github.com/mormm/boxing/internal/platform/logger"
@@ -27,8 +28,9 @@ const (
 	// Natural fatigue decay per game day (no training)
 	DailyFatigueDecay = 5.0
 
-	// Exhaustion threshold - when exceeded, boxer cannot train
-	ExhaustionThreshold = 80.0
+	// ExhaustionThreshold is re-exported from the canonical availability
+	// package (MAT-191): the single source of truth for this value.
+	ExhaustionThreshold = availability.ExhaustionThreshold
 
 	// Maximum fatigue score
 	MaxFatigueScore = 100.0

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"math"
 	"math/rand"
 	"time"
@@ -20,21 +21,49 @@ var (
 
 // OpponentDiscoveryService handles opponent discovery and matchmaking business logic.
 type OpponentDiscoveryService struct {
-	db   *sql.DB
-	rand *rand.Rand
+	db            *sql.DB
+	clock         *model.WorldClockModel
+	rand          *rand.Rand
+	fallbackClock bool // no world clock wired: use wall-clock game time (tests)
 }
 
 // NewOpponentDiscoveryService creates a new OpponentDiscoveryService.
 func NewOpponentDiscoveryService(database *sql.DB) *OpponentDiscoveryService {
 	return &OpponentDiscoveryService{
-		db:   database,
-		rand: rand.New(rand.NewSource(time.Now().UnixNano())),
+		db:            database,
+		rand:          rand.New(rand.NewSource(time.Now().UnixNano())),
+		fallbackClock: true,
 	}
 }
 
+// WithWorldClock wires the world clock so availability gating (MAT-191) runs
+// against game time instead of the wall-clock fallback.
+func (s *OpponentDiscoveryService) WithWorldClock(clock *model.WorldClockModel) *OpponentDiscoveryService {
+	s.clock = clock
+	s.fallbackClock = false
+	return s
+}
+
+// gameTime resolves the current game time for availability gating. It is never
+// wall-clock when a world clock is wired (MAT-191/MAT-209); the fallback exists
+// only for test/standalone use without a database-backed clock.
+func (s *OpponentDiscoveryService) gameTime(ctx context.Context) (time.Time, error) {
+	if s.clock == nil || s.fallbackClock {
+		return time.Now(), nil
+	}
+	return s.clock.GetCurrentGameTime(ctx, s.db)
+}
+
 // FindOpponents retrieves and scores available opponents for a boxer.
-func (s *OpponentDiscoveryService) FindOpponents(boxerID int, filters db.OpponentFilter) ([]*db.RankedOpponent, error) {
+func (s *OpponentDiscoveryService) FindOpponents(ctx context.Context, boxerID int, filters db.OpponentFilter) ([]*db.RankedOpponent, error) {
 	filters.BoxerID = boxerID
+	if filters.AvailableOnly && filters.Now.IsZero() {
+		now, err := s.gameTime(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("opponent discovery: resolve game time: %w", err)
+		}
+		filters.Now = now
+	}
 	return db.FindOpponents(s.db, boxerID, filters)
 }
 
@@ -161,7 +190,7 @@ func (s *OpponentDiscoveryService) generateSuggestions(boxer1, boxer2 *model.Box
 }
 
 // FindRandomOpponent returns a random opponent from the available pool.
-func (s *OpponentDiscoveryService) FindRandomOpponent(boxerID int, minLevel, maxLevel int) (*db.RankedOpponent, error) {
+func (s *OpponentDiscoveryService) FindRandomOpponent(ctx context.Context, boxerID int, minLevel, maxLevel int) (*db.RankedOpponent, error) {
 	filters := db.OpponentFilter{
 		BoxerID:       boxerID,
 		MinLevel:      minLevel,
@@ -174,7 +203,7 @@ func (s *OpponentDiscoveryService) FindRandomOpponent(boxerID int, minLevel, max
 		MaxResults:    100,
 	}
 
-	opponents, err := s.FindOpponents(boxerID, filters)
+	opponents, err := s.FindOpponents(ctx, boxerID, filters)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +218,7 @@ func (s *OpponentDiscoveryService) FindRandomOpponent(boxerID int, minLevel, max
 }
 
 // GetScoredOpponents returns a scored and sorted list of opponents.
-func (s *OpponentDiscoveryService) GetScoredOpponents(boxerID int, filters db.OpponentFilter) ([]*ScoredOpponent, error) {
+func (s *OpponentDiscoveryService) GetScoredOpponents(ctx context.Context, boxerID int, filters db.OpponentFilter) ([]*ScoredOpponent, error) {
 	// Get the boxer for scoring
 	boxer, err := s.GetBoxerByID(boxerID)
 	if err != nil {
@@ -197,7 +226,7 @@ func (s *OpponentDiscoveryService) GetScoredOpponents(boxerID int, filters db.Op
 	}
 
 	// Find opponents
-	opponents, err := s.FindOpponents(boxerID, filters)
+	opponents, err := s.FindOpponents(ctx, boxerID, filters)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +236,7 @@ func (s *OpponentDiscoveryService) GetScoredOpponents(boxerID int, filters db.Op
 }
 
 // GetTopMatches returns the top N matches for a boxer.
-func (s *OpponentDiscoveryService) GetTopMatches(boxerID int, count int) ([]*ScoredOpponent, error) {
+func (s *OpponentDiscoveryService) GetTopMatches(ctx context.Context, boxerID int, count int) ([]*ScoredOpponent, error) {
 	if count <= 0 {
 		count = 5 // Default to top 5
 	}
@@ -226,7 +255,7 @@ func (s *OpponentDiscoveryService) GetTopMatches(boxerID int, count int) ([]*Sco
 		PreferRankings: true,
 	}
 
-	scored, err := s.GetScoredOpponents(boxerID, filters)
+	scored, err := s.GetScoredOpponents(ctx, boxerID, filters)
 	if err != nil {
 		return nil, err
 	}

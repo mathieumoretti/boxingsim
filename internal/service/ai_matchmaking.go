@@ -12,6 +12,7 @@ import (
 
 	"github.com/lib/pq"
 	"github.com/mormm/boxing/internal/ai"
+	"github.com/mormm/boxing/internal/availability"
 	"github.com/mormm/boxing/internal/db"
 	"github.com/mormm/boxing/internal/domain"
 	"github.com/mormm/boxing/internal/matchmaking"
@@ -27,16 +28,12 @@ const (
 )
 
 // Skip reasons (logged in the decision's inputs and carried in Outcome.Reason).
+// The availability-gate reasons are owned by internal/availability (MAT-191);
+// only matchmaking-specific skips live here.
 const (
-	reasonNotAI          = "not_ai"
-	reasonRetired        = "retired"
-	reasonForcedRest     = "forced_rest"
-	reasonForcedRecovery = "forced_recovery"
-	reasonUpcomingFight  = "upcoming_fight"
-	reasonFatigued       = "fatigued"
-	reasonUnhealthy      = "unhealthy"
-	reasonNoGoals        = "no_goals"
-	reasonNoCandidates   = "no_candidates"
+	reasonNotAI        = "not_ai"
+	reasonNoGoals      = "no_goals"
+	reasonNoCandidates = "no_candidates"
 )
 
 // Outcome is the result of one matchmaking run. OpponentID 0 means no
@@ -108,23 +105,27 @@ func (s *MatchmakingService) Run(ctx context.Context, boxerID int, now domain.Ga
 	} else {
 		persona = p
 	}
-	if reason == "" && boxer.IsRetired() {
-		reason = reasonRetired
-	}
-	if reason == "" && boxer.ForcedRestUntil != nil && boxer.ForcedRestUntil.After(nowTime) {
-		reason = reasonForcedRest
-	}
-	if reason == "" && boxer.ForcedRecoveryUntil != nil && boxer.ForcedRecoveryUntil.After(nowTime) {
-		reason = reasonForcedRecovery
-	}
-	if reason == "" && s.hasUpcomingFight(ctx, boxerID, nowTime) {
-		reason = reasonUpcomingFight
-	}
-	if reason == "" && boxer.FatigueScore >= ExhaustionThreshold {
-		reason = reasonFatigued
-	}
-	if reason == "" && boxer.Health < MinHealthThreshold {
-		reason = reasonUnhealthy
+	if reason == "" {
+		// Single availability predicate (MAT-191): retired / forced recovery /
+		// upcoming fight / fatigued / unhealthy, first miss wins. Reason values
+		// are unchanged from the previous inline gate. Clock split per MAT-96:
+		// forced_rest_until is a wall-clock deadline checked against wall now;
+		// the rest are game-time columns checked against the caller's game time.
+		wallNow := time.Now()
+		ok, availReason := availability.Check(availability.Input{
+			RetiredAt:           boxer.RetiredAt,
+			FatigueScore:        boxer.FatigueScore,
+			Health:              boxer.Health,
+			ForcedRecoveryUntil: boxer.ForcedRecoveryUntil,
+			Now:                 nowTime,
+			UpcomingFight:       s.hasUpcomingFight(ctx, boxerID, nowTime),
+		})
+		if ok && boxer.ForcedRestUntil != nil && wallNow.Before(*boxer.ForcedRestUntil) {
+			ok, availReason = false, availability.ReasonForcedRest
+		}
+		if !ok {
+			reason = string(availReason)
+		}
 	}
 	if reason == "" {
 		g, gerr := s.goalStore.GetActive(ctx, boxerID)
@@ -158,6 +159,7 @@ func (s *MatchmakingService) Run(ctx context.Context, boxerID int, now domain.Ga
 		MinLevel:      boxer.Level - 5,
 		MaxLevel:      boxer.Level + 5,
 		MaxResults:    50,
+		Now:           nowTime, // game time for availability gating (MAT-191)
 	})
 	if err != nil {
 		// An empty level band is a skip, not a failure: the boxer simply has

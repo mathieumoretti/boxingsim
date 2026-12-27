@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/mormm/boxing/internal/availability"
 	"github.com/mormm/boxing/internal/domain"
 	"github.com/mormm/boxing/internal/model"
 	"github.com/mormm/boxing/internal/platform/config"
@@ -203,9 +204,15 @@ func (s *AISchedulingService) Schedule(ctx context.Context, boxerID, opponentID 
 }
 
 // pairedReady is the pre-transaction readiness re-check for a booking: both
-// boxers must exist, neither retired, neither in forced rest/recovery. A boxer
+// boxers must exist and pass the shared availability predicate (MAT-191) —
+// retired, forced rest/recovery, upcoming fight, exhausted, unhealthy. A boxer
 // that no longer exists is treated as not-ready (a clean skip, not a crash);
 // any other DB error is a hard failure. It returns (ok, reason, err).
+//
+// Clock note (MAT-96 split): the predicate runs on game time for retired_at /
+// forced_recovery_until; forced_rest_until keeps MAT-190's direct game-time
+// comparison here (the column is wall-clock by design — matchmaking and
+// booking gate it against wall now).
 func (s *AISchedulingService) pairedReady(ctx context.Context, sub, opp domain.BoxerID, now domain.GameTime) (bool, string, error) {
 	nowTime := now.AsTime()
 	for _, id := range []domain.BoxerID{sub, opp} {
@@ -216,13 +223,21 @@ func (s *AISchedulingService) pairedReady(ctx context.Context, sub, opp domain.B
 			}
 			return false, "", err
 		}
-		if b.IsRetired() {
-			return false, SkipNotReady, nil
-		}
 		if b.ForcedRestUntil != nil && b.ForcedRestUntil.After(nowTime) {
 			return false, SkipNotReady, nil
 		}
-		if b.ForcedRecoveryUntil != nil && b.ForcedRecoveryUntil.After(nowTime) {
+		// Condition gating via the shared predicate (MAT-191): retired,
+		// recovery, exhausted, unhealthy. Upcoming-fight is deliberately NOT
+		// fed here — the pacing rules below own that verdict with their own
+		// reasons (max_concurrent / min_gap), and MAT-190 tests pin it.
+		ok, _ := availability.Check(availability.Input{
+			RetiredAt:           b.RetiredAt,
+			FatigueScore:        b.FatigueScore,
+			Health:              b.Health,
+			ForcedRecoveryUntil: b.ForcedRecoveryUntil,
+			Now:                 nowTime,
+		})
+		if !ok {
 			return false, SkipNotReady, nil
 		}
 	}

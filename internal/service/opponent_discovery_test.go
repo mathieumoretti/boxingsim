@@ -153,6 +153,8 @@ func TestScoreThresholds(t *testing.T) {
 	})
 
 	t.Run("min health threshold", func(t *testing.T) {
-		assert.Equal(t, 30, MinHealthThreshold, "Min health threshold should be 30")
+		// Canonical value lives in internal/availability (MAT-191); the
+		// service constant is a typed alias of it.
+		assert.Equal(t, 30.0, MinHealthThreshold, "Min health threshold should be 30")
 	})
 }

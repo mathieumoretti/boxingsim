@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mormm/boxing/internal/auth"
+	"github.com/mormm/boxing/internal/availability"
 	"github.com/mormm/boxing/internal/domain"
 	pkgerrors "github.com/mormm/boxing/internal/errors"
 	"github.com/mormm/boxing/internal/model"
@@ -23,6 +24,16 @@ type BoxerHandler struct {
 	db                   *sql.DB                     // nil-safe: if nil, currentAge falls back to stored age
 	goalMaxAge           time.Duration               // 0 = no max-age filter on active goals
 	trainingSessionStore *store.TrainingSessionStore // nil-safe: if nil, next_action omits training plans
+	fightStore           *store.FightStore           // nil-safe: if nil, available flag skips upcoming-fight fact
+	worldClock           *model.WorldClockModel      // nil-safe: if nil, available flag uses wall-clock now
+}
+
+// SetAvailabilityDeps injects the fight store and world clock used by the
+// AI-boxer `available` flag (MAT-191). Both are nil-safe: without them the
+// flag degrades to a predicate check on boxer state alone.
+func (h *BoxerHandler) SetAvailabilityDeps(fightStore *store.FightStore, worldClock *model.WorldClockModel) {
+	h.fightStore = fightStore
+	h.worldClock = worldClock
 }
 
 // SetTrainingSessionStore injects the training-session store (MAT-186). Nil-safe:
@@ -104,6 +115,40 @@ func (h *BoxerHandler) enrichBoxerResponse(ctx context.Context, boxer *model.Box
 	if h.personaStore != nil {
 		if p, err := h.personaStore.GetByBoxerID(ctx, boxer.ID); err == nil {
 			response.Persona = &p
+		}
+	}
+
+	// Availability verdict for AI boxers (MAT-191): the shared domain predicate.
+	// Clock split per MAT-96: forced_rest_until is wall-clock; retired_at and
+	// forced_recovery_until are game time. Player boxers keep both fields nil.
+	if response.Persona != nil {
+		nowGT := time.Now()
+		if h.worldClock != nil && h.db != nil {
+			if gt, err := h.worldClock.GetCurrentGameTime(ctx, h.db); err == nil {
+				nowGT = gt
+			}
+		}
+		upcoming := false
+		if h.fightStore != nil {
+			if inFight, err := h.fightStore.BoxerInFight(ctx, domain.BoxerID(boxer.ID)); err == nil {
+				upcoming = inFight
+			}
+		}
+		ok, reason := availability.Check(availability.Input{
+			RetiredAt:           boxer.RetiredAt,
+			FatigueScore:        boxer.FatigueScore,
+			Health:              boxer.Health,
+			ForcedRecoveryUntil: boxer.ForcedRecoveryUntil,
+			Now:                 nowGT,
+			UpcomingFight:       upcoming,
+		})
+		if ok && boxer.ForcedRestUntil != nil && time.Now().Before(*boxer.ForcedRestUntil) {
+			ok, reason = false, availability.ReasonForcedRest
+		}
+		response.Available = &ok
+		if !ok {
+			reasonStr := string(reason)
+			response.UnavailableReason = &reasonStr
 		}
 	}
 

@@ -90,6 +90,7 @@ func main() {
 	var rankingsService *service.RankingsService
 	var careerService *service.CareerService
 	var worldClockModel *model.WorldClockModel
+	var fightStore *store.FightStore
 	var opponentDiscoveryService *service.OpponentDiscoveryService
 	var schedulingService *service.AISchedulingService
 	if dbConn != nil {
@@ -99,7 +100,7 @@ func main() {
 		scheduledEventStore = store.NewScheduledEventStore(dbConn.DB)
 		consumableStore = store.NewConsumableStore(dbConn.DB)
 		rankingsStore = store.NewRankingsStore(dbConn.DB)
-		fightStore := store.NewFightStore(dbConn.DB)
+		fightStore = store.NewFightStore(dbConn.DB)
 		worldClockModel = model.NewWorldClockModel(logger)
 		recoveryService = service.NewRecoveryService(boxerStore, consumableStore, logger, dbConn.DB)
 		fightService = service.NewFightService(fightStore, boxerStore, scheduledEventStore, recoveryService, worldClockModel, cfg, dbConn.DB)
@@ -108,7 +109,7 @@ func main() {
 		trainingService = service.NewTrainingService(boxerStore, trainingTypeStore, trainingSessionStore, scheduledEventStore, fatigueService, progressionService, worldClockModel, logger, dbConn.DB)
 		rankingsService = service.NewRankingsService(rankingsStore, redisClient.Client, logger)
 		careerService = service.NewCareerService(boxerStore, fightStore, store.NewWorldEventStore(dbConn.DB), store.NewPersonaStore(dbConn.DB), dbConn.DB, redisClient.Client, logger)
-		opponentDiscoveryService = service.NewOpponentDiscoveryService(dbConn.DB)
+		opponentDiscoveryService = service.NewOpponentDiscoveryService(dbConn.DB).WithWorldClock(worldClockModel)
 		// MAT-190: AI fight scheduling. The server only needs the calendar read
 		// (GetCalendar), so the matchmaking engine is not wired here (nil is safe
 		// for booking-only/calendar use).
@@ -134,7 +135,8 @@ func main() {
 
 	if dbConn != nil {
 		boxerHandler = handler.NewBoxerHandler(boxerStore, scheduledEventStore, store.NewPersonaStore(dbConn.DB), store.NewGoalStore(dbConn.DB), dbConn.DB, time.Duration(cfg.Goals.MaxAgeDays)*24*time.Hour)
-		boxerHandler.SetTrainingSessionStore(trainingSessionStore) // MAT-186: read-only next_action projection
+		boxerHandler.SetTrainingSessionStore(trainingSessionStore)    // MAT-186: read-only next_action projection
+		boxerHandler.SetAvailabilityDeps(fightStore, worldClockModel) // MAT-191: available flag for AI boxers
 		trainingHandler = handler.NewTrainingHandler(
 			boxerStore,
 			trainingTypeStore,

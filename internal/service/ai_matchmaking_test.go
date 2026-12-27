@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mormm/boxing/internal/availability"
 	"github.com/mormm/boxing/internal/db"
 	"github.com/mormm/boxing/internal/domain"
 	"github.com/mormm/boxing/internal/model"
@@ -220,7 +221,6 @@ func assertSkip(t *testing.T, database *sql.DB, subject int, wantReason string, 
 
 func TestRun_ReadinessGates(t *testing.T) {
 	t.Parallel()
-	later := time.Date(2026, 12, 25, 13, 0, 0, 0, time.UTC)
 	cases := []struct {
 		name   string
 		reason string
@@ -241,7 +241,10 @@ func TestRun_ReadinessGates(t *testing.T) {
 			name:   "forced_rest",
 			reason: "forced_rest",
 			mutate: func(t *testing.T, database *sql.DB, subject int) {
-				setBoxer(t, database, subject, func(b *model.Boxer) { b.ForcedRestUntil = &later })
+				// forced_rest_until is a wall-clock deadline (MAT-96 clock
+				// split): the gate compares it against wall now, not game time.
+				wallLater := time.Now().Add(48 * time.Hour)
+				setBoxer(t, database, subject, func(b *model.Boxer) { b.ForcedRestUntil = &wallLater })
 			},
 		},
 		{
@@ -256,6 +259,23 @@ func TestRun_ReadinessGates(t *testing.T) {
 			reason: "unhealthy",
 			mutate: func(t *testing.T, database *sql.DB, subject int) {
 				setBoxer(t, database, subject, func(b *model.Boxer) { b.Health = 20 })
+			},
+		},
+		{
+			// Exactly at the canonical availability thresholds (MAT-191):
+			// fatigue == ExhaustionThreshold blocks, health == MinHealthThreshold
+			// passes the state check.
+			name:   "fatigued_at_exact_threshold",
+			reason: "fatigued",
+			mutate: func(t *testing.T, database *sql.DB, subject int) {
+				setBoxer(t, database, subject, func(b *model.Boxer) { b.FatigueScore = availability.ExhaustionThreshold })
+			},
+		},
+		{
+			name:   "unhealthy_at_exact_threshold",
+			reason: "unhealthy",
+			mutate: func(t *testing.T, database *sql.DB, subject int) {
+				setBoxer(t, database, subject, func(b *model.Boxer) { b.Health = availability.MinHealthThreshold - 1 })
 			},
 		},
 		{
