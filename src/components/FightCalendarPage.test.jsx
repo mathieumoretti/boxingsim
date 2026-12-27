@@ -81,8 +81,8 @@ describe('FightCalendarPage', () => {
 
       renderWithProviders(<FightCalendarPage />);
 
-      const jan3 = await screen.findByRole('heading', { name: /january 3/i });
-      const jan5 = screen.getByRole('heading', { name: /january 5/i });
+      const jan3 = await screen.findByRole('heading', { level: 3, name: /january 3/i });
+      const jan5 = screen.getByRole('heading', { level: 3, name: /january 5/i });
       // Jan 3 section comes before Jan 5 (server order is earliest-first; grouping preserves it).
       expect(jan3.compareDocumentPosition(jan5) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
@@ -95,7 +95,7 @@ describe('FightCalendarPage', () => {
 
       renderWithProviders(<FightCalendarPage />);
 
-      const headings = await screen.findAllByRole('heading', { name: /january 3/i });
+      const headings = await screen.findAllByRole('heading', { level: 3, name: /january 3/i });
       expect(headings).toHaveLength(1);
       const section = headings[0].closest('section');
       const links = within(section).getAllByRole('link');
@@ -213,6 +213,70 @@ describe('FightCalendarPage', () => {
       const to = new Date(url.searchParams.get('to'));
       expect((to - from) / (24 * 3600 * 1000)).toBeCloseTo(30, 0);
       expect(pill30).toHaveAttribute('aria-pressed', 'true');
+    });
+  });
+
+  describe('empty, truncation, and player states', () => {
+    it('empty window: shows the window length and a widen button that refetches wider', async () => {
+      jest.useFakeTimers();
+      mockEndpoints({ fights: [] });
+      renderWithProviders(<FightCalendarPage />);
+
+      expect(await screen.findByText(/no fights scheduled in the next 14 days/i)).toBeInTheDocument();
+      await act(async () => { jest.advanceTimersByTime(5000); }); // let the mount tick populate gameNow
+
+      const widen = screen.getByRole('button', { name: /widen to 30 days/i });
+      const callsBefore = fightCalls().length;
+      await act(async () => { widen.click(); });
+      await act(async () => { jest.advanceTimersByTime(0); });
+
+      expect(fightCalls().length).toBeGreaterThan(callsBefore);
+      const lastCall = fightCalls().at(-1)[0];
+      const url = new URL(lastCall, 'http://localhost');
+      expect(url.searchParams.get('to')).toBeTruthy();
+    });
+
+    it('exactly 200 fights: shows the truncation notice', async () => {
+      const twoHundred = Array.from({ length: 200 }, (_, i) =>
+        fight({ id: i + 1, scheduled_time: `2027-01-${String((i % 28) + 1).padStart(2, '0')}T12:00:00Z` })
+      );
+      mockEndpoints({ fights: twoHundred });
+      renderWithProviders(<FightCalendarPage />);
+
+      expect(await screen.findByText(/showing first 200 fights/i)).toBeInTheDocument();
+    });
+
+    it('player-involved fight gets a "Your fight" badge; AI fights do not', async () => {
+      mockEndpoints({ fights: [
+        fight({ id: 1, player_involved: true }),
+        fight({ id: 2, boxer1_name: 'AI One', boxer2_name: 'AI Two', player_involved: false }),
+      ] });
+      renderWithProviders(<FightCalendarPage />);
+
+      const yourFights = await screen.findAllByText(/^Your fight$/i);
+      expect(yourFights).toHaveLength(1);
+    });
+
+    it('day sections are ordered lists and every row is a named link', async () => {
+      mockEndpoints({ fights: [fight({ id: 5 }), fight({ id: 6, scheduled_time: '2027-02-01T12:00:00Z' })] });
+      renderWithProviders(<FightCalendarPage />);
+
+      const sections = await screen.findAllByRole('list');
+      expect(sections.length).toBeGreaterThanOrEqual(2);
+      const links = screen.getAllByRole('link', { name: /vs/i });
+      expect(links).toHaveLength(2);
+      links.forEach((link) => expect(link.textContent).toMatch(/vs/));
+    });
+
+    it('rows carry no fixed min-width that could force horizontal scroll', async () => {
+      mockEndpoints({ fights: [fight({ id: 1 })] });
+      const { container } = renderWithProviders(<FightCalendarPage />);
+
+      await screen.findByRole('link', { name: /iron ida vs counter cal/i });
+      const minWidths = Array.from(container.querySelectorAll('[class*="min-w-"]'))
+        .map((el) => el.className)
+        .filter((cls) => /min-w-\[/.test(cls)); // arbitrary values only; min-w-0 is safe
+      expect(minWidths).toEqual([]);
     });
   });
 

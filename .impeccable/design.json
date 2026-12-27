@@ -1,45 +1,86 @@
 {
+  "schemaVersion": 2,
   "version": "1.0",
   "colors": {
     "primary": {
-      "main": "#3b82f6",
+      "DEFAULT": "#3b82f6",
       "light": "#60a5fa",
-      "dark": "#2563eb"
+      "dark": "#2563eb",
+      "deepest": "#1d4ed8",
+      "darkest": "#1e40af"
     },
     "navy": {
       "dark": "#0f0f23",
       "medium": "#1a1a2e",
-      "light": "#16213e"
+      "light": "#16213e",
+      "overlay": "rgba(30, 30, 50, 0.8)",
+      "border": "#2a2a40",
+      "deep": "#1a1a2e",
+      "darkest": "#0a0a18"
     },
     "success": {
-      "main": "#10b981",
-      "light": "#34d399"
+      "DEFAULT": "#10b981",
+      "light": "#34d399",
+      "dark": "#065f46",
+      "bgLight": "#d1fae5"
     },
     "danger": {
-      "main": "#ef4444",
-      "dark": "#dc2626"
+      "brightest": "#ff4444",
+      "bright": "#ef4444",
+      "DEFAULT": "#dc2626",
+      "dark": "#b91c1b",
+      "darker": "#991b1b"
     },
     "warning": {
-      "main": "#f59e0b",
-      "dark": "#d97706"
+      "brightest": "#fcd34a",
+      "bright": "#fbbf24",
+      "DEFAULT": "#f59e0b",
+      "dark": "#d97706",
+      "bgLight": "#fffbeb"
     },
     "victory": {
       "gold": "#ffd700",
       "light": "#ffed4e"
     },
-    "neutral": {
-      "gray-100": "#f5f7fa",
-      "gray-200": "#f5f5f5",
-      "gray-300": "#d1d5db",
-      "gray-600": "#718096",
-      "gray-700": "#4a5568"
+    "gray": {
+      "50": "#f9fafb",
+      "100": "#f5f7fa",
+      "200": "#f5f5f5",
+      "300": "#d1d5db",
+      "400": "#9ca3af",
+      "500": "#6b7280",
+      "600": "#718096",
+      "700": "#4a5568",
+      "800": "#2d3748"
     },
     "stats": {
       "strength": "#ef4444",
+      "strengthDark": "#dc2626",
       "defense": "#3b82f6",
+      "defenseDark": "#2563eb",
       "agility": "#eab308",
+      "agilityDark": "#ca8a04",
       "health": "#10b981",
-      "energy": "#eab308"
+      "energy": "#fbbf24"
+    },
+    "level": {
+      "1": { "start": "#718096", "end": "#4a5568" },
+      "2": { "start": "#38b2ac", "end": "#319795" },
+      "3": { "start": "#dd6b20", "end": "#c05621" },
+      "4": { "start": "#805ad5", "end": "#704ada" },
+      "5": { "start": "#d69e2e", "end": "#fbbf24" }
+    },
+    "accent": {
+      "purple": "#7c3aed",
+      "purpleDark": "#6d28d9",
+      "purpleLight": "#a78bfa",
+      "indigo": "#6366f1",
+      "teal": "#14b8a6"
+    },
+    "arena": {
+      "dark": "#4a2a2a",
+      "darker": "#2d1a1a",
+      "charcoal": "#151520"
     }
   },
   "typography": {
@@ -47,15 +88,22 @@
     "scale": {
       "xs": "0.65rem",
       "sm": "0.875rem",
-      "md": "1rem",
+      "base": "1rem",
       "lg": "1.25rem",
       "xl": "1.5rem",
       "xxl": "2rem"
     },
-    "weights": [400, 500, 600, 700, 800],
+    "weights": {
+      "normal": "400",
+      "medium": "500",
+      "semibold": "600",
+      "bold": "700",
+      "extrabold": "800"
+    },
     "lineHeight": {
       "tight": "1.2",
-      "normal": "1.6"
+      "normal": "1.6",
+      "relaxed": "1.8"
     }
   },
   "spacing": {
@@ -64,20 +112,51 @@
   },
   "rounded": {
     "values": [6, 8, 10, 12, 16, 20],
-    "unit": "px"
+    "unit": "px",
+    "tailwindMap": {
+      "sm": "6px",
+      "md": "8px",
+      "lg": "10px",
+      "xl": "12px",
+      "2xl": "16px",
+      "3xl": "20px",
+      "full": "9999px"
+    }
   },
   "shadows": {
-    "subtle": "0 1px 3px rgba(0,0,0,0.1)",
-    "card": "0 4px 20px rgba(0,0,0,0.08)",
-    "elevated": "0 8px 30px rgba(0,0,0,0.12)",
-    "glowRed": "0 0 10px rgba(239,68,68,0.5)",
-    "glowBlue": "0 0 10px rgba(59,130,246,0.5)",
-    "glowGold": "0 0 10px rgba(234,179,8,0.5)"
+    "subtle": "0 1px 3px rgba(0, 0, 0, 0.1)",
+    "card": "0 4px 20px rgba(0, 0, 0, 0.08)",
+    "elevated": "0 8px 30px rgba(0, 0, 0, 0.12)",
+    "topbar": "0 2px 20px rgba(0, 0, 0, 0.3)",
+    "glowRed": "0 0 10px rgba(239, 68, 68, 0.5)",
+    "glowBlue": "0 0 10px rgba(59, 130, 246, 0.5)",
+    "glowGold": "0 0 10px rgba(234, 179, 8, 0.5)"
   },
   "breakpoints": {
-    "mobile": "480px",
-    "tablet": "768px",
-    "desktop": "1024px"
+    "sm": "480px",
+    "md": "768px",
+    "lg": "1024px",
+    "xl": "1440px"
+  },
+  "motion": {
+    "duration": {
+      "fast": "150ms",
+      "normal": "250ms",
+      "slow": "400ms"
+    },
+    "timing": {
+      "default": "cubic-bezier(0.4, 0, 0.2, 1)",
+      "bounce": "cubic-bezier(0.68, -0.55, 0.265, 1.55)"
+    }
+  },
+  "zIndex": {
+    "base": "0",
+    "dropdown": "100",
+    "sticky": "200",
+    "overlay": "300",
+    "modal": "400",
+    "popover": "500",
+    "tooltip": "600"
   },
   "components": {
     "button": {
@@ -86,19 +165,20 @@
     "badge": {
       "variants": ["level-1", "level-2", "level-3", "level-4", "level-5", "training"],
       "levelColors": {
-        "level-1": {"from": "#718096", "to": "#4a5568"},
-        "level-2": {"from": "#38b2ac", "to": "#319795"},
-        "level-3": {"from": "#dd6b20", "to": "#c05621"},
-        "level-4": {"from": "#805ad5", "to": "#704ada"},
-        "level-5": {"from": "#d69e2e", "to": "#fbbf24"}
+        "level-1": { "from": "#718096", "to": "#4a5568" },
+        "level-2": { "from": "#38b2ac", "to": "#319795" },
+        "level-3": { "from": "#dd6b20", "to": "#c05621" },
+        "level-4": { "from": "#805ad5", "to": "#704ada" },
+        "level-5": { "from": "#d69e2e", "to": "#fbbf24" }
       }
     },
     "card": {
       "variants": ["default", "profile", "fight-details", "comparison"]
-    }
+    },
+    "uiLibrary": ["Alert", "Badge", "Button", "Card", "Form", "Input", "LoadingSpinner", "ProgressBar", "StatDisplay"]
   },
   "creativeNorthStar": "Professional Boxing Management Dashboard",
   "mode": "Operate",
   "aestheticVoice": ["refined", "precise", "open-minded", "efficient", "eye-opening"],
-  "evidenceSource": "Scanned 26 CSS files (~5000+ lines) from src/components/ including PageLayout.css, BoxerCard.css, BoxerProfile.css, FightDetails.css, Dashboard.css, TrainingPage.css"
+  "evidenceSource": "Scanned src/design-tokens.css (15KB, MAT-146 token foundation), tailwind.config.js (full theme extension), src/index.css, and Tailwind utility classes in src/components/*.jsx after the full Tailwind migration"
 }

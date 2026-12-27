@@ -89,7 +89,9 @@ function FightRow({ fight }) {
       />
       <Link
         to={`/fight/${fight.id}`}
-        className="flex items-center justify-between gap-4 w-full p-4 rounded-lg bg-navy-overlay border border-white/10 transition-all duration-200 hover:bg-white/10 hover:-translate-y-0.5 hover:shadow-elevated focus-visible:outline-2 focus-visible:outline-yellow-400 focus-visible:outline-offset-2"
+        className={`flex items-center justify-between gap-4 w-full p-4 rounded-lg bg-navy-overlay border border-white/10 transition-all duration-200 hover:bg-white/10 hover:-translate-y-0.5 hover:shadow-elevated focus-visible:outline-2 focus-visible:outline-yellow-400 focus-visible:outline-offset-2 ${
+          fight.player_involved ? 'border-l-4 border-l-primary shadow-glow-blue' : ''
+        }`}
       >
         <span className="flex flex-col min-w-0">
           <span className="text-sm md:text-base font-semibold text-text-bright truncate">
@@ -99,7 +101,12 @@ function FightRow({ fight }) {
             Round {fight.round} · {time} UTC
           </span>
         </span>
-        <Badge variant={badge.variant} icon={badge.icon} size="sm">{badge.label}</Badge>
+        <span className="flex items-center gap-2 flex-shrink-0">
+          {fight.player_involved && (
+            <Badge variant="level" size="sm">Your fight</Badge>
+          )}
+          <Badge variant={badge.variant} icon={badge.icon} size="sm">{badge.label}</Badge>
+        </span>
       </Link>
     </li>
   );
@@ -240,18 +247,25 @@ const FightCalendarPage = () => {
         )}
 
         {!isLoading && !error && groups.length > 0 && (
-          <div className={`flex flex-col gap-10 ${isLoading ? 'opacity-60 transition-opacity duration-200' : ''}`}>
-            {groups.map((group) => (
-              <section key={group.dayKey} aria-label={`Fights on ${group.dateLabel}`}>
-                <h2 className="text-lg font-semibold text-text-bright mb-4">{group.dateLabel}</h2>
-                <ol className="relative flex flex-col gap-3 border-l border-white/10 ml-1">
-                  {group.fights.map((fight) => (
-                    <FightRow key={fight.id} fight={fight} />
-                  ))}
-                </ol>
-              </section>
-            ))}
-          </div>
+          <>
+            {calendar.fights.length >= 200 && (
+              <p className="mb-6 text-sm text-warning" role="status">
+                Showing first 200 fights — narrow the window or check back for updates.
+              </p>
+            )}
+            <div className={`flex flex-col gap-10 ${isLoading ? 'opacity-60 transition-opacity duration-200' : ''}`}>
+              {groups.map((group) => (
+                <section key={group.dayKey} aria-label={`Fights on ${group.dateLabel}`}>
+                  <h3 className="text-lg font-semibold text-text-bright mb-4">{group.dateLabel}</h3>
+                  <ol className="relative flex flex-col gap-3 border-l border-white/10 ml-1">
+                    {group.fights.map((fight) => (
+                      <FightRow key={fight.id} fight={fight} />
+                    ))}
+                  </ol>
+                </section>
+              ))}
+            </div>
+          </>
         )}
       </div>
     </main>
