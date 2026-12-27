@@ -13,6 +13,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { fetchWorldFights, fetchWorldTime } from '../api/world';
+import TopBar from './TopBar';
 import LoadingSpinner from './ui/LoadingSpinner';
 import Badge from './ui/Badge';
 import { ErrorDisplay } from './ErrorDisplay';
@@ -97,6 +98,11 @@ function FightRow({ fight }) {
           <span className="text-sm md:text-base font-semibold text-text-bright truncate">
             {fight.boxer1_name} <span className="font-normal text-gray-400">vs</span> {fight.boxer2_name}
           </span>
+          {(fight.boxer1_nickname || fight.boxer2_nickname) && (
+            <span className="text-xs text-gray-500 truncate">
+              {[fight.boxer1_nickname, fight.boxer2_nickname].filter(Boolean).join(' · ')}
+            </span>
+          )}
           <span className="text-xs text-gray-400 mt-0.5">
             Round {fight.round} · {time} UTC
           </span>
@@ -134,7 +140,7 @@ function WindowControl({ value, onChange }) {
   );
 }
 
-const FightCalendarPage = () => {
+const FightCalendarPage = ({ user, onLogout }) => {
   const [calendar, setCalendar] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
@@ -201,6 +207,7 @@ const FightCalendarPage = () => {
   return (
     <main className="min-h-screen bg-gradient-to-br from-navy-dark to-navy-medium">
       <SkipLink />
+      <TopBar currentUser={user} onLogout={onLogout} />
       <div className="pt-[calc(64px+24px)] px-4 md:px-8 pb-12 max-w-3xl mx-auto">
         <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-8">
           <div>
@@ -256,7 +263,7 @@ const FightCalendarPage = () => {
             <div className={`flex flex-col gap-10 ${isLoading ? 'opacity-60 transition-opacity duration-200' : ''}`}>
               {groups.map((group) => (
                 <section key={group.dayKey} aria-label={`Fights on ${group.dateLabel}`}>
-                  <h3 className="text-lg font-semibold text-text-bright mb-4">{group.dateLabel}</h3>
+                  <h3 className="sticky top-[calc(64px+8px)] z-10 text-lg font-semibold text-text-bright mb-4 bg-navy-dark/95 backdrop-blur-sm py-2 -my-2 px-2 rounded-md">{group.dateLabel}</h3>
                   <ol className="relative flex flex-col gap-3 border-l border-white/10 ml-1">
                     {group.fights.map((fight) => (
                       <FightRow key={fight.id} fight={fight} />

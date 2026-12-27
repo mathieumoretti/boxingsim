@@ -145,7 +145,7 @@ function App() {
           path="/calendar"
           element={
             <ProtectedRoute>
-              <FightCalendarPage />
+              <FightCalendarPage user={currentUser} onLogout={handleLogout} />
             </ProtectedRoute>
           }
         />

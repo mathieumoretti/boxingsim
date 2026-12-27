@@ -151,12 +151,14 @@ type stubEnrichedCalendar struct{}
 
 func (s *stubEnrichedCalendar) GetWorldCalendar(ctx context.Context, from, to time.Time, limit int) ([]*model.WorldCalendarFight, error) {
 	scheduled := time.Date(2027, 1, 3, 20, 0, 0, 0, time.UTC)
+	nick1 := "The Anvil"
 	return []*model.WorldCalendarFight{{
 		ID:             42,
 		Boxer1ID:       7,
 		Boxer2ID:       8,
 		Boxer1Name:     "Iron Ida",
 		Boxer2Name:     "Counter Cal",
+		Boxer1Nickname: &nick1,
 		Status:         "scheduled",
 		ScheduledTime:  &scheduled,
 		Round:          12,
@@ -214,5 +216,12 @@ func TestWorldFights_EnrichedPayloadAdditive(t *testing.T) {
 	}
 	if f["player_involved"] != true {
 		t.Errorf("player_involved = %v, want true", f["player_involved"])
+	}
+	// Nickname fields present (nullable) so the calendar can show them under names.
+	if _, ok := f["boxer1_nickname"]; !ok {
+		t.Errorf("boxer1_nickname missing from payload; body=%s", w.Body.String())
+	}
+	if _, ok := f["boxer2_nickname"]; !ok {
+		t.Errorf("boxer2_nickname missing from payload; body=%s", w.Body.String())
 	}
 }

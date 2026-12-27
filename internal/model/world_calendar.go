@@ -13,6 +13,8 @@ type WorldCalendarFight struct {
 	Boxer2ID       int        `json:"boxer2_id"`
 	Boxer1Name     string     `json:"boxer1_name"`
 	Boxer2Name     string     `json:"boxer2_name"`
+	Boxer1Nickname *string    `json:"boxer1_nickname"`
+	Boxer2Nickname *string    `json:"boxer2_nickname"`
 	Status         string     `json:"status"`
 	ScheduledTime  *time.Time `json:"scheduled_time"`
 	StartTime      *time.Time `json:"start_time"`

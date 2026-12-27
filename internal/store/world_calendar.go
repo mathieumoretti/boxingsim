@@ -19,6 +19,7 @@ func (s *FightStore) GetWorldCalendar(ctx context.Context, from, to time.Time, l
 	query := `
 		SELECT f.id, f.boxer1_id, f.boxer2_id, f.status, f.scheduled_time, f.start_time, f.end_time,
 		       f.round, b1.name AS boxer1_name, b2.name AS boxer2_name,
+		       b1.nickname AS boxer1_nickname, b2.nickname AS boxer2_nickname,
 		       (NOT EXISTS (SELECT 1 FROM personas p WHERE p.boxer_id = f.boxer1_id)
 		        OR NOT EXISTS (SELECT 1 FROM personas p WHERE p.boxer_id = f.boxer2_id)) AS player_involved
 		FROM fights f
@@ -50,6 +51,8 @@ func (s *FightStore) GetWorldCalendar(ctx context.Context, from, to time.Time, l
 			&f.Round,
 			&f.Boxer1Name,
 			&f.Boxer2Name,
+			&f.Boxer1Nickname,
+			&f.Boxer2Nickname,
 			&f.PlayerInvolved,
 		); err != nil {
 			return nil, err

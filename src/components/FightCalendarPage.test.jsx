@@ -126,6 +126,17 @@ describe('FightCalendarPage', () => {
       expect(screen.queryByText(/undefined/i)).not.toBeInTheDocument();
     });
 
+    it('renders the boxer nickname under the name when present', async () => {
+      global.fetch.mockResolvedValue(mockCalendarResponse([
+        fight({ id: 8, boxer1_name: 'Iron Ida', boxer1_nickname: 'The Anvil' }),
+      ]));
+
+      renderWithProviders(<FightCalendarPage />);
+
+      const link = await screen.findByRole('link', { name: /iron ida vs counter cal/i });
+      expect(within(link).getByText(/the anvil/i)).toBeInTheDocument();
+    });
+
     it('shows a status badge on each row', async () => {
       global.fetch.mockResolvedValue(mockCalendarResponse([fight({ id: 9 })]));
 
@@ -257,15 +268,35 @@ describe('FightCalendarPage', () => {
       expect(yourFights).toHaveLength(1);
     });
 
+    it('renders the TopBar for navigation with user/onLogout props', async () => {
+      mockEndpoints({ fights: [] });
+      renderWithProviders(<FightCalendarPage user={{ username: 'admin' }} onLogout={jest.fn()} />);
+
+      // TopBar renders a logout control on every other page; absence means no nav.
+      expect(await screen.findByRole('button', { name: /logout/i })).toBeInTheDocument();
+    });
+
+    it('day headers are sticky so the current day stays legible while scrolling', async () => {
+      mockEndpoints({ fights: [fight({ id: 1 })] });
+      const { container } = renderWithProviders(<FightCalendarPage />);
+
+      await screen.findByRole('link', { name: /iron ida vs counter cal/i });
+      const heading = container.querySelector('h3');
+      expect(heading.className).toMatch(/sticky/);
+    });
+
     it('day sections are ordered lists and every row is a named link', async () => {
       mockEndpoints({ fights: [fight({ id: 5 }), fight({ id: 6, scheduled_time: '2027-02-01T12:00:00Z' })] });
       renderWithProviders(<FightCalendarPage />);
 
-      const sections = await screen.findAllByRole('list');
-      expect(sections.length).toBeGreaterThanOrEqual(2);
-      const links = screen.getAllByRole('link', { name: /vs/i });
+      const links = await screen.findAllByRole('link', { name: /vs/i });
       expect(links).toHaveLength(2);
-      links.forEach((link) => expect(link.textContent).toMatch(/vs/));
+      // Each fight row lives in an <ol> inside its day <section> (not just any list).
+      links.forEach((link) => {
+        expect(link.textContent).toMatch(/vs/);
+        expect(link.closest('ol')).toBeTruthy();
+        expect(link.closest('section')).toBeTruthy();
+      });
     });
 
     it('rows carry no fixed min-width that could force horizontal scroll', async () => {
