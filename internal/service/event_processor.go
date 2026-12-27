@@ -8,12 +8,16 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mormm/boxing/internal/ai"
 	"github.com/mormm/boxing/internal/domain"
 	"github.com/mormm/boxing/internal/fight"
 	"github.com/mormm/boxing/internal/model"
 	"github.com/mormm/boxing/internal/platform/logger"
 	"github.com/mormm/boxing/internal/store"
 )
+
+// actionSimulateFight is the decision-log action for an executed fight (MAT-194).
+const actionSimulateFight = "simulate_fight"
 
 var (
 	ErrEventNotProcessed = errors.New("event was not processed")
@@ -30,13 +34,29 @@ type EventProcessor struct {
 	boxerStore      *store.BoxerStore
 	fightService    *fight.FightService
 	fatigueService  *FatigueService
-	recoveryService *RecoveryService // MAT-154: For health restoration during recovery events
+	recoveryService *RecoveryService  // MAT-154: For health restoration during recovery events
+	fightStore      *store.FightStore // MAT-194: fight cancellation on simulation failure
+	decisions       *DecisionService  // MAT-179/194: forensic decision log for executed fights
 	logger          logger.Logger
 
 	developmentSvc *DevelopmentService // MAT-183: periodic AI boxer growth/decline
 	goalSvc        *GoalService        // MAT-184: post-fight AI career-goal evaluation
 	conditionSvc   *ConditionService   // MAT-186: autonomous AI train/rest/idle decisions
 	retirementSvc  *RetirementService  // MAT-187: AI career termination (age/streak/goal/burnout)
+}
+
+// SetFightStore injects the fight store used to cancel fights whose simulation
+// failed (MAT-194). Optional: without it, a failed simulation leaves the fight
+// in its current state and only the event is marked failed.
+func (p *EventProcessor) SetFightStore(s *store.FightStore) {
+	p.fightStore = s
+}
+
+// SetDecisionService injects the MAT-179 decision service used to log executed
+// AI fights (MAT-194). Optional: without it, no fight-execution decisions are
+// recorded.
+func (p *EventProcessor) SetDecisionService(s *DecisionService) {
+	p.decisions = s
 }
 
 // SetDevelopmentService injects the MAT-183 development service (optional:
@@ -278,31 +298,37 @@ func (p *EventProcessor) processRecovery(ctx context.Context, event *model.Sched
 	return nil
 }
 
-// processCompetition handles competition events.
-// Currently a placeholder for future fight/competition processing.
+// processCompetition handles competition events (MAT-194). It is the single
+// carrier of AI fight execution: a due event referencing a scheduled AI fight
+// runs the fight through the deterministic engine and applies post-fight
+// effects. failure handling: a failed simulation explicitly cancels the fight
+// so it is never left stuck in 'scheduled' past its time without a reason.
 func (p *EventProcessor) processCompetition(ctx context.Context, event *model.ScheduledEvent) error {
-	_ = ctx // Unused for now, will be used when competition logic is implemented
-	p.logger.Info("Competition event received (not yet implemented)", "boxer_id", event.BoxerID)
-	return nil
+	return p.executeFight(ctx, event)
 }
 
-// processFightSimulate handles fight simulation events.
-// It extracts the fight_id from event data and delegates to FightService.SimulateFight.
+// processFightSimulate handles legacy fight simulation events (player-booked
+// fights, MAT-99). It routes through the same execution core as competition
+// events so the worker stays single-path; only the event type differs.
 func (p *EventProcessor) processFightSimulate(ctx context.Context, event *model.ScheduledEvent) error {
-	p.logger.Info("Starting fight simulation", "event_id", event.ID, "boxer_id", event.BoxerID)
+	return p.executeFight(ctx, event)
+}
+
+// executeFight is the shared fight-execution core (MAT-194): extract the
+// fight_id, simulate through FightService, record the forensic decision, and
+// evaluate post-fight goals. On simulation failure the fight is explicitly
+// cancelled (when a fight store is wired) so no fight lingers in 'scheduled'
+// past its time; the error propagates either way so the event marks failed.
+func (p *EventProcessor) executeFight(ctx context.Context, event *model.ScheduledEvent) error {
+	p.logger.Info("Starting fight execution", "event_id", event.ID, "boxer_id", event.BoxerID, "event_type", event.EventType)
 
 	// Unmarshal fight event data
 	var data map[string]any
 	if len(event.EventData) > 0 {
-		p.logger.Info("Event data received",
-			"event_id", event.ID,
-			"raw_data", string(event.EventData),
-			"data_length", len(event.EventData))
 		if err := json.Unmarshal(event.EventData, &data); err != nil {
 			p.logger.Error("JSON unmarshal failed", "event_id", event.ID, "error", err)
 			return fmt.Errorf("%w: failed to unmarshal fight event data: %w", ErrInvalidEventData, err)
 		}
-		p.logger.Info("Event data parsed", "event_id", event.ID, "parsed_data", data)
 	} else {
 		p.logger.Warn("Event has empty EventData", "event_id", event.ID)
 		data = map[string]any{}
@@ -310,7 +336,6 @@ func (p *EventProcessor) processFightSimulate(ctx context.Context, event *model.
 
 	// Extract fight_id from data
 	fightID := getIntField(data, "fight_id", 0)
-	p.logger.Info("Extracted fight_id", "event_id", event.ID, "fight_id", fightID)
 	if fightID <= 0 {
 		return fmt.Errorf("%w: invalid fight_id in event data (got %d)", ErrFightNotFound, fightID)
 	}
@@ -320,17 +345,29 @@ func (p *EventProcessor) processFightSimulate(ctx context.Context, event *model.
 		p.logger.Error("fightService is nil")
 		return fmt.Errorf("fightService is nil, cannot simulate fight")
 	}
-	p.logger.Info("Calling SimulateFight", "fight_id", fightID)
 
-	// Simulate the fight (handles status check internally - won't re-simulate completed fights)
+	// Simulate the fight (handles status check internally - won't re-simulate
+	// completed fights; idempotent per fight).
 	startTime := time.Now()
-	if err := p.fightService.SimulateFight(fightID); err != nil {
+	simErr := p.fightService.SimulateFight(fightID)
+	if simErr != nil {
 		elapsed := time.Since(startTime)
-		p.logger.Error("SimulateFight failed", "fight_id", fightID, "elapsed_ms", elapsed.Milliseconds(), "error", err)
-		return fmt.Errorf("failed to simulate fight %d: %w", fightID, err)
+		p.logger.Error("SimulateFight failed", "fight_id", fightID, "elapsed_ms", elapsed.Milliseconds(), "error", simErr)
+		// MAT-194: never leave a fight stuck in 'scheduled' past its time —
+		// cancel it explicitly with the failure reason. The cancellation is
+		// best-effort (the fight may already be gone or completed); any error
+		// here is logged, not propagated, so the original failure surfaces.
+		p.cancelFailedFight(ctx, fightID, simErr)
+		return fmt.Errorf("failed to simulate fight %d: %w", fightID, simErr)
 	}
 	elapsed := time.Since(startTime)
 	p.logger.Info("Fight simulation completed", "fight_id", fightID, "elapsed_ms", elapsed.Milliseconds())
+
+	// MAT-179/194: record the forensic decision row for an executed fight —
+	// seed and engine version exactly as the engine used them. Best-effort: a
+	// logging failure is warn-logged, never fails the event (the fight row
+	// itself carries simulation_version, so nothing forensic is lost).
+	p.recordFightDecision(ctx, event, fightID)
 
 	// MAT-184: evaluate the participants' AI career goals against the
 	// finished fight. Anchored to the event's game time; a failure propagates
@@ -348,6 +385,68 @@ func (p *EventProcessor) processFightSimulate(ctx context.Context, event *model.
 	}
 
 	return nil
+}
+
+// cancelFailedFight cancels a fight whose simulation failed (MAT-194). It is
+// best-effort: ErrFightNotFound / ErrFightCannotCancel are expected when the
+// fight already moved on, and any other error is logged without masking the
+// original simulation failure.
+func (p *EventProcessor) cancelFailedFight(ctx context.Context, fightID int, cause error) {
+	if p.fightStore == nil {
+		p.logger.Warn("Fight store not wired; failed fight left in current state", "fight_id", fightID)
+		return
+	}
+	reason := fmt.Sprintf("simulation_failed: %v", cause)
+	if err := p.fightStore.CancelFight(ctx, domain.FightID(fightID), reason); err != nil {
+		if errors.Is(err, store.ErrFightNotFound) || errors.Is(err, store.ErrFightCannotCancel) {
+			p.logger.Info("Failed fight already resolved; no cancellation needed", "fight_id", fightID, "status_err", err.Error())
+			return
+		}
+		p.logger.Error("Failed to cancel fight after simulation failure", "fight_id", fightID, "error", err)
+	} else {
+		p.logger.Info("Cancelled fight after simulation failure", "fight_id", fightID, "reason", reason)
+	}
+}
+
+// recordFightDecision logs one forensic decision row for an executed fight
+// (MAT-179 contract, MAT-194): the engine's actual seed and version, so the
+// result is reproducible from inputs + seed. Best-effort — errors are logged.
+func (p *EventProcessor) recordFightDecision(ctx context.Context, event *model.ScheduledEvent, fightID int) {
+	if p.decisions == nil || p.fightService == nil {
+		return
+	}
+	f, err := p.fightService.GetByID(fightID)
+	if err != nil || f == nil || f.Boxer1ID == nil || f.Boxer2ID == nil {
+		p.logger.Warn("Fight execution decision not logged: fight unreadable", "fight_id", fightID)
+		return
+	}
+
+	seed := int64(fightID*1000 + *f.Boxer1ID + *f.Boxer2ID) // engine seed formula (MAT-114)
+	engineVersion := f.SimulationVersion
+	if engineVersion == "" {
+		engineVersion = "unknown"
+	}
+
+	rec := ai.DecisionRecord{
+		BoxerID:       domain.BoxerID(*f.Boxer1ID),
+		DecidedAt:     domain.FromTime(event.EventTime),
+		Subsystem:     ai.SubsystemFightExecution,
+		EngineVersion: engineVersion,
+		Seed:          seed,
+		Action:        actionSimulateFight,
+		Utilities:     map[string]float64{},
+		Inputs: map[string]any{
+			"fight_id":           fightID,
+			"boxer1_id":          *f.Boxer1ID,
+			"boxer2_id":          *f.Boxer2ID,
+			"event_id":           event.ID,
+			"event_type":         string(event.EventType),
+			"simulation_version": engineVersion,
+		},
+	}
+	if err := p.decisions.RecordDecision(ctx, rec); err != nil {
+		p.logger.Warn("Fight execution decision not logged", "fight_id", fightID, "error", err.Error())
+	}
 }
 
 // getFloatField safely extracts a float64 value from a map with a default fallback.
