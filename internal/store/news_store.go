@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mormm/boxing/internal/domain"
@@ -70,6 +71,102 @@ func (s *NewsStore) Insert(ctx context.Context, n News) (int64, error) {
 		return insertErr
 	}, nil)
 	return id, err
+}
+
+// NewsFilter narrows a news query (MAT-195). Zero values mean "no filter".
+type NewsFilter struct {
+	// BoxerID > 0 matches news whose event has the boxer as actor OR target.
+	BoxerID int
+	// Importance > 0 matches news of exactly that importance level.
+	Importance world.Importance
+	// Since is a non-zero game time; only news published strictly after it
+	// is returned (poller resume).
+	Since time.Time
+}
+
+// NewsItem is one news row joined with its source world event's facts, so the
+// API layer needs no second query for event type, boxer ids, or fight id.
+type NewsItem struct {
+	News
+	EventType world.EventType
+	ActorID   int // 0 = the event did not involve an actor
+	TargetID  int // 0 = the event did not involve a target
+	FightID   int // 0 = the event is not tied to a fight
+}
+
+// ListFiltered returns news rows joined with their world events, newest first
+// (published_at DESC, id DESC tiebreaker), applying the filter's optional
+// constraints. limit/offset bound the page; limit <= 0 falls back to 100.
+func (s *NewsStore) ListFiltered(ctx context.Context, f NewsFilter, limit, offset int) ([]NewsItem, error) {
+	where := []string{}
+	args := []any{}
+	add := func(sql string, arg any) {
+		args = append(args, arg)
+		where = append(where, fmt.Sprintf(sql, len(args)))
+	}
+	if f.BoxerID > 0 {
+		// One placeholder referenced by both comparisons — append directly
+		// since the add() closure emits only one index per format.
+		args = append(args, f.BoxerID)
+		where = append(where, fmt.Sprintf(`(we.actor_boxer_id = $%d OR we.target_boxer_id = $%d)`, len(args), len(args)))
+	}
+	if f.Importance > 0 {
+		add(`n.importance = $%d`, int(f.Importance))
+	}
+	if !f.Since.IsZero() {
+		add(`n.published_at > $%d`, f.Since)
+	}
+	if limit <= 0 {
+		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
+	}
+
+	query := `SELECT n.id, n.world_event_id, n.headline, n.body, n.importance, n.published_at,
+		we.type, we.actor_boxer_id, we.target_boxer_id, we.fight_id
+		FROM news n
+		JOIN world_events we ON we.id = n.world_event_id`
+	if len(where) > 0 {
+		query += " WHERE " + strings.Join(where, " AND ")
+	}
+	query += fmt.Sprintf(" ORDER BY n.published_at DESC, n.id DESC LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
+	args = append(args, limit, offset)
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]NewsItem, 0)
+	for rows.Next() {
+		var item NewsItem
+		var eventEventType string
+		var actorID, targetID, fightID sql.NullInt64
+		if err := rows.Scan(
+			&item.ID, &item.WorldEventID, &item.Headline, &item.Body,
+			&item.Importance, &item.PublishedAt,
+			&eventEventType, &actorID, &targetID, &fightID,
+		); err != nil {
+			return nil, err
+		}
+		item.EventType = world.EventType(eventEventType)
+		if actorID.Valid {
+			item.ActorID = int(actorID.Int64)
+		}
+		if targetID.Valid {
+			item.TargetID = int(targetID.Int64)
+		}
+		if fightID.Valid {
+			item.FightID = int(fightID.Int64)
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // List returns news rows, newest first (published_at DESC, id DESC as a
