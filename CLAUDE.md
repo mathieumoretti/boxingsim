@@ -111,6 +111,7 @@ A Go-based boxing simulation game with a REST API backend and React frontend. Pl
 - `GET /training-types` — available training types
 - `GET /world/time` — current game time
 - `GET /world/events` — world event feed (MAT-181); filters `boxer_id`/`type`/`importance_min`, `page`/`limit` pagination
+- `GET /news` — news feed of generated headlines (MAT-195); filters `importance`/`boxer_id`/`since` (RFC3339 game time), `page`/`limit` (default 25, max 100)
 - `GET /world/fights` — world fight calendar (MAT-190/196); window `from`/`to` (default: next 14 game days), `limit` clamped [1,200]; returns fights enriched with boxer names and `player_involved`; feeds the `/calendar` page
 - `GET /consumables` — all consumable items
 
