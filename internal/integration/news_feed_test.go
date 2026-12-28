@@ -5,9 +5,16 @@ package integration
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sort"
 	"testing"
 	"time"
 
+	"github.com/mormm/boxing/internal/handler"
+	"github.com/mormm/boxing/internal/service"
 	"github.com/mormm/boxing/internal/store"
 	"github.com/mormm/boxing/internal/world"
 )
@@ -188,4 +195,220 @@ func TestNewsStore_ListFiltered_Since(t *testing.T) {
 	if len(items) != 1 || items[0].Headline != "Retirement headline" {
 		t.Fatalf("since len/headline = %d/%v, want exactly the retirement row", len(items), items)
 	}
+}
+
+// --- HTTP-level coverage (MAT-195) -----------------------------------------
+
+// newsHTTPFixture returns the fixture's DB plus a handler wired over it.
+func newsHTTPFixture(t *testing.T) (*sql.DB, *handler.NewsHandler, int, int) {
+	t.Helper()
+	_, testDB, _, boxerA, boxerB := newsFeedFixture(t)
+	h := handler.NewNewsHandler(service.NewNewsService(store.NewNewsStore(testDB)))
+	return testDB, h, boxerA, boxerB
+}
+
+type newsAPIResponse struct {
+	Success bool `json:"success"`
+	Data    struct {
+		Items []struct {
+			ID         int64   `json:"id"`
+			Headline   string  `json:"headline"`
+			Body       string  `json:"body"`
+			EventType  string  `json:"event_type"`
+			Importance int     `json:"importance"`
+			OccurredAt string  `json:"occurred_at"`
+			BoxerIDs   []int   `json:"boxer_ids"`
+			Link       *string `json:"link"`
+		} `json:"items"`
+		Pagination struct {
+			Page    int  `json:"page"`
+			Limit   int  `json:"limit"`
+			HasNext bool `json:"has_next"`
+		} `json:"pagination"`
+	} `json:"data"`
+}
+
+func getNews(t *testing.T, h *handler.NewsHandler, query string) newsAPIResponse {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/news"+query, nil)
+	rr := httptest.NewRecorder()
+	h.List(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /news%s -> %d: %s", query, rr.Code, rr.Body.String())
+	}
+	var resp newsAPIResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v (body: %s)", err, rr.Body.String())
+	}
+	return resp
+}
+
+func TestNewsFeed_API_EnvelopeAndFields(t *testing.T) {
+	_, h, boxerA, boxerB := newsHTTPFixture(t)
+	resp := getNews(t, h, "")
+	if !resp.Success {
+		t.Fatalf("success flag not true: %+v", resp)
+	}
+	if len(resp.Data.Items) != 3 {
+		t.Fatalf("items = %d, want 3", len(resp.Data.Items))
+	}
+	fight := resp.Data.Items[1] // fight headline (t1)
+	if fight.EventType != "fight_result" || fight.Importance != 3 {
+		t.Errorf("fight item: type=%q importance=%d", fight.EventType, fight.Importance)
+	}
+	if fight.Link == nil || *fight.Link == "" {
+		t.Errorf("fight item link is empty; want /fight/<id>")
+	} else {
+		var fid int
+		if _, err := fmt.Sscanf(*fight.Link, "/fight/%d", &fid); err != nil || fid <= 0 {
+			t.Errorf("link = %q, want /fight/<positive id>", *fight.Link)
+		}
+	}
+	retire := resp.Data.Items[0]
+	if retire.Link != nil {
+		t.Errorf("retirement item link = %v, want null", *retire.Link)
+	}
+	if len(retire.BoxerIDs) != 1 || retire.BoxerIDs[0] != boxerB {
+		t.Errorf("retirement boxer_ids = %v, want [%d]", retire.BoxerIDs, boxerB)
+	}
+	upset := resp.Data.Items[2]
+	wantIDs := []int{boxerA, boxerB}
+	sort.Ints(wantIDs)
+	if len(upset.BoxerIDs) != 2 || upset.BoxerIDs[0] != wantIDs[0] || upset.BoxerIDs[1] != wantIDs[1] {
+		t.Errorf("upset boxer_ids = %v, want %v", upset.BoxerIDs, wantIDs)
+	}
+	if resp.Data.Pagination.Page != 1 || resp.Data.Pagination.HasNext {
+		t.Errorf("pagination = %+v, want page 1 no next", resp.Data.Pagination)
+	}
+}
+
+func TestNewsFeed_API_Filters(t *testing.T) {
+	_, h, boxerA, _ := newsHTTPFixture(t)
+
+	resp := getNews(t, h, fmt.Sprintf("?boxer_id=%d", boxerA))
+	if len(resp.Data.Items) != 2 {
+		t.Errorf("boxer A filter: %d items, want 2", len(resp.Data.Items))
+	}
+
+	resp = getNews(t, h, "?importance=3")
+	if len(resp.Data.Items) != 1 || resp.Data.Items[0].Importance != 3 {
+		t.Errorf("importance=3: %d items, want exactly one world-level item", len(resp.Data.Items))
+	}
+
+	// Since = the fight publication time minus 1s (RFC3339 truncates to whole
+	// seconds): exactly the fight and retirement rows are strictly newer.
+	since := time.Now().UTC().Add(-2*time.Hour - time.Second).Format(time.RFC3339)
+	resp = getNews(t, h, "?since="+since)
+	if len(resp.Data.Items) != 2 {
+		t.Errorf("since filter: %d items, want 2 (fight + retirement)", len(resp.Data.Items))
+	}
+	for _, it := range resp.Data.Items {
+		if it.EventType == "upset" {
+			t.Errorf("since filter returned the older upset row")
+		}
+	}
+}
+
+func TestNewsFeed_API_PaginationWalk(t *testing.T) {
+	_, h, _, _ := newsHTTPFixture(t)
+	seen := map[int64]bool{}
+	pages := 0
+	for page := 1; page <= 5; page++ {
+		resp := getNews(t, h, fmt.Sprintf("?page=%d&limit=2", page))
+		if len(resp.Data.Items) == 0 {
+			if resp.Data.Pagination.HasNext {
+				t.Fatalf("page %d empty but has_next=true", page)
+			}
+			break
+		}
+		pages++
+		for _, it := range resp.Data.Items {
+			if seen[it.ID] {
+				t.Fatalf("duplicate item id %d across pages", it.ID)
+			}
+			seen[it.ID] = true
+		}
+		if !resp.Data.Pagination.HasNext && page < 2 {
+			t.Errorf("page %d of 3 items should have has_next=true at limit=2", page)
+		}
+		if resp.Data.Pagination.HasNext && page >= 3 {
+			t.Errorf("page %d should be the last (has_next=false)", page)
+		}
+	}
+	if len(seen) != 3 || pages != 2 {
+		t.Fatalf("walk saw %d unique items over %d pages, want 3 over 2", len(seen), pages)
+	}
+}
+
+func TestNewsFeed_API_EmptyResultSet(t *testing.T) {
+	testDB, _, _, _ := newsHTTPFixture(t) // testDB is the fixture's *sql.DB
+	if _, err := testDB.Exec(`DELETE FROM news`); err != nil {
+		t.Fatalf("clear news: %v", err)
+	}
+	h := handler.NewNewsHandler(service.NewNewsService(store.NewNewsStore(testDB)))
+	req := httptest.NewRequest(http.MethodGet, "/news", nil)
+	rr := httptest.NewRecorder()
+	h.List(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rr.Code, rr.Body.String())
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	data, _ := raw["data"].(map[string]any)
+	items, ok := data["items"].([]any)
+	if !ok || items == nil {
+		t.Fatalf("items must be a JSON array (empty not null): %s", rr.Body.String())
+	}
+	if len(items) != 0 {
+		t.Fatalf("items = %d, want 0", len(items))
+	}
+}
+
+func TestNewsFeed_API_p95Under50ms(t *testing.T) {
+	if testing.Short() {
+		t.Skip("p95 sanity skipped in short mode")
+	}
+	testDB, _, _, boxerA := newsHTTPFixture(t)
+	ctx := context.Background()
+
+	// Bulk-seed 1000 world events + news rows in one statement each. The FK /
+	// UNIQUE(world_event_id) constraints require one event per row.
+	_, err := testDB.ExecContext(ctx, `
+		INSERT INTO world_events (type, importance, actor_boxer_id, data, occurred_at)
+		SELECT 'rank_movement', 2 + (i % 2), $1,
+			jsonb_build_object('pre_rank', i, 'post_rank', i - 1),
+			'Today'::timestamp + (i || ' minutes')::interval
+		FROM generate_series(1, 1000) AS i`, boxerA)
+	if err != nil {
+		t.Fatalf("bulk world_events: %v", err)
+	}
+	_, err = testDB.ExecContext(ctx, `
+		INSERT INTO news (world_event_id, headline, body, importance, published_at)
+		SELECT id, 'Bulk headline ' || id, 'Bulk body', importance, occurred_at
+		FROM world_events
+		WHERE NOT EXISTS (SELECT 1 FROM news n WHERE n.world_event_id = world_events.id)`)
+	if err != nil {
+		t.Fatalf("bulk news: %v", err)
+	}
+
+	h := handler.NewNewsHandler(service.NewNewsService(store.NewNewsStore(testDB)))
+	durations := make([]time.Duration, 0, 20)
+	for i := 1; i <= 20; i++ {
+		start := time.Now()
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/news?page=%d&limit=25", (i%10)+1), nil)
+		rr := httptest.NewRecorder()
+		h.List(rr, req)
+		durations = append(durations, time.Since(start))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("request %d -> %d: %s", i, rr.Code, rr.Body.String())
+		}
+	}
+	sort.Slice(durations, func(i, j int) bool { return durations[i] < durations[j] })
+	p95 := durations[18] // 19th-smallest of 20 samples ≈ p95
+	if p95 > 50*time.Millisecond {
+		t.Errorf("p95 = %v, want < 50ms (all: %v)", p95, durations)
+	}
+	t.Logf("p95 = %v over 20 requests on a 1003-row table", p95)
 }

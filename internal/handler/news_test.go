@@ -3,11 +3,12 @@ package handler
 import (
 	"database/sql"
 	"encoding/json"
-	_ "github.com/lib/pq" // postgres driver for the placeholder-db test
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	_ "github.com/lib/pq" // postgres driver for the placeholder-db test
 
 	"github.com/mormm/boxing/internal/service"
 	"github.com/mormm/boxing/internal/store"
