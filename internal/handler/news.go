@@ -42,10 +42,12 @@ func NewNewsHandler(svc *service.NewsService) *NewsHandler {
 func (h *NewsHandler) List(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 
+	const maxPage = 1000000 // guards (page-1)*limit against int overflow on huge ?page= values
+
 	page := 1
 	if s := q.Get("page"); s != "" {
 		n, err := strconv.Atoi(s)
-		if err != nil || n < 1 {
+		if err != nil || n < 1 || n > maxPage {
 			pkgerrors.WriteError(w, pkgerrors.BadRequest("page must be a positive integer"))
 			return
 		}

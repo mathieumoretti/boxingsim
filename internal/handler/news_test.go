@@ -121,6 +121,7 @@ func TestNewsHandler_List_BadParams(t *testing.T) {
 		{"limit negative", "?limit=-5"},
 		{"page negative", "?page=-1"},
 		{"page non-numeric", "?page=x"},
+		{"page huge (overflow guard)", "?page=99999999999999999999"},
 		{"importance too high", "?importance=9"},
 		{"importance zero", "?importance=0"},
 		{"importance non-numeric", "?importance=x"},
