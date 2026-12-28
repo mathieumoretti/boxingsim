@@ -23,7 +23,7 @@ const (
 // calendarProvider is the calendar read surface the handler needs.
 // *service.AISchedulingService satisfies it.
 type calendarProvider interface {
-	GetCalendar(ctx context.Context, from, to time.Time, limit int) ([]*model.Fight, error)
+	GetWorldCalendar(ctx context.Context, from, to time.Time, limit int) ([]*model.WorldCalendarFight, error)
 }
 
 // gameClock resolves the current game time, used to anchor the default window.
@@ -57,7 +57,7 @@ func (h *WorldFightsHandler) GetFights(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fights, err := h.calendar.GetCalendar(ctx, from, to, limit)
+	fights, err := h.calendar.GetWorldCalendar(ctx, from, to, limit)
 	if err != nil {
 		pkgerrors.WriteError(w, pkgerrors.Internal("Failed to load fight calendar"))
 		return

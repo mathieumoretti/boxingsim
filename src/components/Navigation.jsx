@@ -16,6 +16,7 @@ const Navigation = ({ activeView }) => {
     { to: '/dashboard', label: 'Dashboard', icon: '📊', view: 'dashboard' },
     { to: '/boxers', label: 'Boxers', icon: '🥊', view: 'boxers' },
     { to: '/rankings', label: 'Rankings', icon: '🏆', view: 'rankings' },
+    { to: '/calendar', label: 'Calendar', icon: '📅', view: 'calendar' },
     { to: '/world/events', label: 'World', icon: '🌍', view: 'world' },
   ];
 

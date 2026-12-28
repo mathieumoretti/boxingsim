@@ -47,8 +47,8 @@ const RecentActivity = ({ boxerId, gameTime }) => {
         date: fight.end_time || fight.scheduled_time,
         title: getFightTitle(fight),
         description: getFightDescription(fight.data),
-        icon: getFightIcon(fight.winner_id, fight.boxer1_id, fight.boxer2_id, fight.data),
-        colorClass: getFightColorClass(fight.winner_id, fight.boxer1_id, fight.boxer2_id),
+        icon: getFightIcon(fight.winner_id, fight.boxer1_id, fight.boxer2_id, fight.data, fight.status),
+        colorClass: getFightColorClass(fight.winner_id, fight.boxer1_id, fight.boxer2_id, fight.status),
         outcome: deriveOutcome(fight.winner_id, fight.boxer1_id, fight.boxer2_id, fight.status),
         opponentName: fight.opponent_name,
         rounds: fight.round || '?',
@@ -81,17 +81,19 @@ const RecentActivity = ({ boxerId, gameTime }) => {
     }
   };
 
-  // Derive outcome from winner_id and boxer IDs
-  const deriveOutcome = (winnerId, boxer1Id, boxer2Id) => {
-    if (!winnerId) return null;
+  // Derive outcome from winner_id, boxer IDs, and fight status. A completed
+  // fight with no winner is a draw (the backend never sets winner_id for draws);
+  // only non-completed fights without a winner are "no result yet".
+  const deriveOutcome = (winnerId, boxer1Id, boxer2Id, status) => {
+    if (!winnerId) return status === 'completed' ? 'draw' : null;
     if (winnerId === boxer1Id) return 'win';
     if (winnerId === boxer2Id) return 'loss';
     return 'draw';
   };
 
   // Helper functions for fight activities
-  const getFightIcon = (winnerId, boxer1Id, boxer2Id, data) => {
-    const outcome = deriveOutcome(winnerId, boxer1Id, boxer2Id);
+  const getFightIcon = (winnerId, boxer1Id, boxer2Id, data, status) => {
+    const outcome = deriveOutcome(winnerId, boxer1Id, boxer2Id, status);
     switch (outcome) {
       case 'win': return '🥊';
       case 'loss': return '☠️';
@@ -100,8 +102,8 @@ const RecentActivity = ({ boxerId, gameTime }) => {
     }
   };
 
-  const getFightColorClass = (winnerId, boxer1Id, boxer2Id) => {
-    const outcome = deriveOutcome(winnerId, boxer1Id, boxer2Id);
+  const getFightColorClass = (winnerId, boxer1Id, boxer2Id, status) => {
+    const outcome = deriveOutcome(winnerId, boxer1Id, boxer2Id, status);
     switch (outcome) {
       case 'win': return 'bg-green-500/10 border-green-400/30';
       case 'loss': return 'bg-red-500/10 border-red-400/30';
@@ -111,7 +113,7 @@ const RecentActivity = ({ boxerId, gameTime }) => {
   };
 
   const getFightTitle = (fight) => {
-    const outcome = deriveOutcome(fight.winner_id, fight.boxer1_id, fight.boxer2_id);
+    const outcome = deriveOutcome(fight.winner_id, fight.boxer1_id, fight.boxer2_id, fight.status);
     const opponent = fight.opponent_name || 'Opponent';
     const rounds = fight.round || '?';
 

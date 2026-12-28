@@ -15,6 +15,24 @@ export async function fetchWorldTime() {
 }
 
 /**
+ * Fetch the world fight calendar (MAT-196). With no arguments the server
+ * anchors the default window at game-now (+14 days); pass explicit RFC3339
+ * from/to to widen it.
+ *
+ * @param {Object} [params] - Query params
+ * @param {string} [params.from] - RFC3339 window start (server-anchored if omitted)
+ * @param {string} [params.to] - RFC3339 window end (server-anchored if omitted)
+ * @returns {Promise<Object>} Calendar payload: { from, to, fights }
+ */
+export async function fetchWorldFights({ from, to } = {}) {
+  const query = new URLSearchParams({ limit: '200' });
+  if (from) query.set('from', from);
+  if (to) query.set('to', to);
+  const data = await apiGetJson(`/api/world/fights?${query.toString()}`);
+  return data;
+}
+
+/**
  * Get the current game time as an ISO string.
  * Convenience wrapper that extracts just the timestamp.
  *

@@ -100,6 +100,7 @@ A Go-based boxing simulation game with a REST API backend and React frontend. Pl
 - **npm config lives at the repo root**: `npm start` (webpack-dev-server), `npm run build` → `dist/`, `npm test` (Jest)
 - **Design system**: design tokens in `src/design-tokens.css` + `DESIGN.md`; reusable UI component library in `src/components/ui` (MAT-150); `PRODUCT.md` documents product-level UI decisions
 - **API layer**: centralized service clients in `src/services/` (MAT-120)
+- **Routes** (login-required): `/calendar` — world fight calendar page (MAT-196); `/fight/:id`, `/boxer/:id` deep links handled by the Go server's SPA fallback and the webpack dev-server rewrites
 - **Testing**: ~350 component tests (MAT-169)
 
 ## API Endpoints
@@ -110,6 +111,7 @@ A Go-based boxing simulation game with a REST API backend and React frontend. Pl
 - `GET /training-types` — available training types
 - `GET /world/time` — current game time
 - `GET /world/events` — world event feed (MAT-181); filters `boxer_id`/`type`/`importance_min`, `page`/`limit` pagination
+- `GET /world/fights` — world fight calendar (MAT-190/196); window `from`/`to` (default: next 14 game days), `limit` clamped [1,200]; returns fights enriched with boxer names and `player_involved`; feeds the `/calendar` page
 - `GET /consumables` — all consumable items
 
 ### Protected (JWT)

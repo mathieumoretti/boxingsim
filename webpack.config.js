@@ -47,7 +47,7 @@ module.exports = {
     historyApiFallback: {
       disableDotRule: true,
       rewrites: [
-        { from: /^\/(fight|boxer)\/\d+$/, to: () => '/index.html' }
+        { from: /^\/(fight|boxer)\/\d+$|^\/calendar$/, to: () => '/index.html' }
       ]
     },
     proxy: [
