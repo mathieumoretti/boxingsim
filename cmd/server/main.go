@@ -132,6 +132,7 @@ func main() {
 	var worldEventHandler *handler.WorldEventsHandler
 	var careerHandler *handler.CareerHandler
 	var worldFightsHandler *handler.WorldFightsHandler
+	var newsHandler *handler.NewsHandler
 
 	if dbConn != nil {
 		boxerHandler = handler.NewBoxerHandler(boxerStore, scheduledEventStore, store.NewPersonaStore(dbConn.DB), store.NewGoalStore(dbConn.DB), dbConn.DB, time.Duration(cfg.Goals.MaxAgeDays)*24*time.Hour)
@@ -164,6 +165,7 @@ func main() {
 		))
 		careerHandler = handler.NewCareerHandler(careerService)
 		worldFightsHandler = handler.NewWorldFightsHandler(schedulingService, dbConn.DB)
+		newsHandler = handler.NewNewsHandler(service.NewNewsService(store.NewNewsStore(dbConn.DB)))
 	}
 
 	// Setup router
@@ -250,6 +252,9 @@ func main() {
 
 	// World event feed - public (the shared world timeline, MAT-181)
 	router.HandleFunc("/world/events", worldEventHandler.List).Methods("GET")
+
+	// News feed - public (generated headlines over world events, MAT-195)
+	router.HandleFunc("/news", newsHandler.List).Methods("GET")
 
 	// World fight calendar - public (the shared AI-vs-AI circuit, MAT-190)
 	router.HandleFunc("/world/fights", worldFightsHandler.GetFights).Methods("GET")

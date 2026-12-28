@@ -1,10 +1,15 @@
 package handler
 
 import (
+	"database/sql"
 	"encoding/json"
+	_ "github.com/lib/pq" // postgres driver for the placeholder-db test
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/mormm/boxing/internal/service"
 	"github.com/mormm/boxing/internal/store"
 	"github.com/mormm/boxing/internal/world"
 )
@@ -28,7 +33,7 @@ func TestToNewsJSON_BoxerIDs(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			item := store.NewsItem{
-				News: store.News{ID: 11, Headline: "H", Body: "B", Importance: world.ImportanceWorld},
+				News:      store.News{ID: 11, Headline: "H", Body: "B", Importance: world.ImportanceWorld},
 				EventType: world.EventFightResult, ActorID: tc.actor, TargetID: tc.target, FightID: tc.fightID,
 			}
 			got := toNewsJSON(item)
@@ -94,6 +99,73 @@ func TestToNewsJSON_ScalarFields(t *testing.T) {
 		if _, ok := m[key]; !ok {
 			t.Errorf("JSON missing key %q: %s", key, raw)
 		}
+	}
+}
+
+// newTestNewsHandler builds a handler whose service is bound to a nil *sql.DB.
+// Validation-failure paths never touch the store; the one dispatch-past-
+// validation case asserts a non-400 status (the nil db yields 500), proving
+// the request got through parameter validation.
+func newTestNewsHandler() *NewsHandler {
+	return NewNewsHandler(service.NewNewsService(store.NewNewsStore(nil)))
+}
+
+func TestNewsHandler_List_BadParams(t *testing.T) {
+	tests := []struct {
+		name  string
+		query string
+	}{
+		{"limit zero", "?limit=0"},
+		{"limit non-numeric", "?limit=abc"},
+		{"limit negative", "?limit=-5"},
+		{"page negative", "?page=-1"},
+		{"page non-numeric", "?page=x"},
+		{"importance too high", "?importance=9"},
+		{"importance zero", "?importance=0"},
+		{"importance non-numeric", "?importance=x"},
+		{"boxer_id negative", "?boxer_id=-3"},
+		{"boxer_id non-numeric", "?boxer_id=x"},
+		{"since not a date", "?since=not-a-date"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodGet, "/news"+tc.query, nil)
+			newTestNewsHandler().List(w, r)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400 for %s (body: %s)", w.Code, tc.query, w.Body.String())
+			}
+			var body map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatalf("error envelope not JSON: %v", err)
+			}
+			if _, ok := body["error"]; !ok {
+				t.Errorf("response missing \"error\" key: %s", w.Body.String())
+			}
+			if _, ok := body["success"]; ok {
+				t.Errorf("error response must not carry \"success\": %s", w.Body.String())
+			}
+		})
+	}
+}
+
+func TestNewsHandler_List_ValidParamsPastValidation(t *testing.T) {
+	// All params valid: the handler must reach the store. A closed db surfaces
+	// as a query error → 500; the point is it is NOT a 400 (validation passed).
+	db, err := sql.Open("postgres", "postgres://invalid@127.0.0.1:1/none?sslmode=disable&connect_timeout=1s")
+	if err != nil {
+		t.Fatalf("open placeholder db: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/news?boxer_id=1&importance=2&page=1&limit=10", nil)
+	NewNewsHandler(service.NewNewsService(store.NewNewsStore(db))).List(w, r)
+	if w.Code == http.StatusBadRequest {
+		t.Fatalf("valid params rejected with 400: %s", w.Body.String())
+	}
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 from the failing store (proves validation passed)", w.Code)
 	}
 }
 
