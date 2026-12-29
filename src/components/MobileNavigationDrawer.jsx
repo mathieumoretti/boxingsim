@@ -16,7 +16,7 @@ const navLinks = [
   { to: '/dashboard', icon: '📊', label: 'Dashboard' },
   { to: '/boxers', icon: '🥊', label: 'Boxers' },
   { to: '/rankings', icon: '🏆', label: 'Rankings' },
-  { to: '/world/all-fighters', icon: '🌍', label: 'Fighter World' },
+  { to: '/news', icon: '📰', label: 'News' },
 ];
 
 export function MobileNavigationDrawer({ isOpen, onClose }) {

@@ -150,6 +150,8 @@ module.exports = {
       // ===== FONT FAMILY =====
       fontFamily: {
         sans: ['Segoe UI', 'Tahoma', 'Geneva', 'Verdana', 'sans-serif'],
+        // Editorial display face (MAT-202) — news page masthead/top story only.
+        'serif-display': ['Georgia', '"Times New Roman"', 'Times', 'serif'],
       },
 
       // ===== FONT SIZES =====
