@@ -99,7 +99,7 @@ function NewsRow({ item, playerRelevant }) {
       <article
         className={`relative rounded-lg border p-4 transition-all duration-200 hover:-translate-y-0.5 focus-within:outline-2 focus-within:outline-yellow-400 ${
           playerRelevant
-            ? 'border-l-4 border-l-victory-gold bg-navy-overlay shadow-glow-gold'
+            ? 'border-victory-gold/50 bg-navy-overlay shadow-glow-gold'
             : isWorld
               ? 'border-white/15 bg-navy-overlay'
               : 'border-white/8 bg-white/[0.03]'
@@ -108,6 +108,11 @@ function NewsRow({ item, playerRelevant }) {
         {isWorld && (
           <p className="text-[0.6rem] font-bold tracking-[0.2em] text-victory-gold mb-1" aria-label="World importance">
             WORLD
+          </p>
+        )}
+        {playerRelevant && (
+          <p className="text-[0.6rem] font-bold tracking-[0.2em] text-victory-gold/90 mb-1" aria-label="Involves your boxer">
+            YOUR BOXER
           </p>
         )}
         <h3 className={`font-semibold leading-snug ${isWorld ? 'text-base md:text-lg text-text-bright' : 'text-sm md:text-base text-text-bright/90'}`}>
