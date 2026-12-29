@@ -465,6 +465,8 @@
   box-shadow: 0 4px 0 -1px rgba(255, 255, 255, 0.15);
 }
 
+/* No motion is added on this page beyond hover elevation (app-wide pattern),
+   but honor the preference explicitly for future transitions here. */
 @media (prefers-reduced-motion: reduce) {
   .news-masthead-underline::after {
     transition: none;
