@@ -12,6 +12,7 @@ import TrainingPage from './components/TrainingPage';
 import BoxerProfile from './components/BoxerProfile';
 import BoxersList from './pages/BoxersList'; // MAT-122: New boxer list page
 import FightCalendarPage from './components/FightCalendarPage'; // MAT-196: World fight calendar
+import NewsPage from './components/NewsPage'; // MAT-202: World news page
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { getToken, setToken, clearToken, getUser } from './utils/auth';
 
@@ -146,6 +147,16 @@ function App() {
           element={
             <ProtectedRoute>
               <FightCalendarPage user={currentUser} onLogout={handleLogout} />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* World News Page (MAT-202) */}
+        <Route
+          path="/news"
+          element={
+            <ProtectedRoute>
+              <NewsPage user={currentUser} onLogout={handleLogout} />
             </ProtectedRoute>
           }
         />

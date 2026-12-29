@@ -17,7 +17,7 @@ const Navigation = ({ activeView }) => {
     { to: '/boxers', label: 'Boxers', icon: '🥊', view: 'boxers' },
     { to: '/rankings', label: 'Rankings', icon: '🏆', view: 'rankings' },
     { to: '/calendar', label: 'Calendar', icon: '📅', view: 'calendar' },
-    { to: '/world/events', label: 'World', icon: '🌍', view: 'world' },
+    { to: '/news', label: 'News', icon: '📰', view: 'news' },
   ];
 
   const handleClick = () => {

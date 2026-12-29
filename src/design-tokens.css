@@ -238,6 +238,9 @@
 
   /* Font Family */
   --font-family-base: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  /* Editorial display face (MAT-202): newspaper masthead + top-story headlines.
+     Used only on the news page — the rest of the app stays utilitarian. */
+  --font-family-serif-display: Georgia, 'Times New Roman', Times, serif;
 
   /* Font Sizes (REM Scale) */
   --font-size-xs: 0.65rem;    /* Badges, labels, inline indicators */
@@ -439,4 +442,32 @@
 /* Shadow Utilities */
 .shadow-subtle { box-shadow: var(--shadow-subtle); }
 .shadow-card { box-shadow: var(--shadow-card); }
+
+/* ==========================================================================
+   NEWS MASTHEAD (MAT-202) — the news page's one expressive moment.
+   Scoped to .news-masthead-* classes used only by NewsPage.jsx.
+   ========================================================================== */
+
+.news-masthead-underline {
+  position: relative;
+}
+
+/* Double rule under the masthead, like a newspaper nameplate: heavy gold over
+   a thin gray hairline. */
+.news-masthead-underline::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, var(--color-victory-gold, #ffd700) 20%, var(--color-victory-gold, #ffd700) 80%, transparent);
+  box-shadow: 0 4px 0 -1px rgba(255, 255, 255, 0.15);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .news-masthead-underline::after {
+    transition: none;
+  }
+}
 .shadow-elevated { box-shadow: var(--shadow-elevated); }
