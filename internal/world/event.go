@@ -17,6 +17,10 @@ const (
 	EventGoalAchieved     EventType = "goal_achieved"
 	EventRivalryFormed    EventType = "rivalry_formed"
 	EventRivalryEscalated EventType = "rivalry_escalated"
+
+	// EventGoalSetbackComeback is emitted when a bounded comeback goal fires
+	// (MAT-198). The taxonomy CHECK was widened in migration 00025.
+	EventGoalSetbackComeback EventType = "goal_setback_comeback"
 )
 
 // validEventTypes lists the closed set; anything else is rejected.
@@ -28,6 +32,8 @@ var validEventTypes = map[EventType]bool{
 	EventGoalAchieved:     true,
 	EventRivalryFormed:    true,
 	EventRivalryEscalated: true,
+
+	EventGoalSetbackComeback: true, // MAT-198 (migration 00025 widened the CHECK)
 }
 
 // Valid reports whether t is one of the closed taxonomy members.
