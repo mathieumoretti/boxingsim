@@ -169,6 +169,34 @@ func (s *NewsStore) ListFiltered(ctx context.Context, f NewsFilter, limit, offse
 	return out, nil
 }
 
+// MarkNewsRead records (or updates) the per-player "news seen" timestamp
+// (MAT-203). seenAt is GAME time — the same clock as news.published_at — so
+// unread comparisons stay consistent when the world clock is paused. The upsert
+// keys on user_id, which is the table's primary key.
+func (s *NewsStore) MarkNewsRead(ctx context.Context, userID int, seenAt time.Time) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO user_news_reads (user_id, last_seen_news)
+		VALUES ($1, $2)
+		ON CONFLICT (user_id) DO UPDATE SET last_seen_news = EXCLUDED.last_seen_news`,
+		userID, seenAt)
+	return err
+}
+
+// GetLastSeenNews returns the player's last-seen game-time timestamp. The
+// second return is false when the player has never marked news read (no row).
+func (s *NewsStore) GetLastSeenNews(ctx context.Context, userID int) (time.Time, bool, error) {
+	var seenAt time.Time
+	err := s.db.QueryRowContext(ctx,
+		`SELECT last_seen_news FROM user_news_reads WHERE user_id = $1`, userID).Scan(&seenAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	return seenAt, true, nil
+}
+
 // List returns news rows, newest first (published_at DESC, id DESC as a
 // stable tiebreaker — covered by idx_news_published). limit/offset bound
 // the page.
