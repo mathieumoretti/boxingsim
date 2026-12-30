@@ -19,6 +19,7 @@ const (
 	SubsystemCondition         Subsystem = "condition"
 	SubsystemRetirement        Subsystem = "retirement"
 	SubsystemFightExecution    Subsystem = "fight_execution" // MAT-194: AI fight execution in the worker
+	SubsystemSetbacks          Subsystem = "setbacks"        // MAT-198: setback reactions + comeback gate
 )
 
 // One algorithm version per subsystem (semver). Bumping is a deliberate
@@ -32,6 +33,7 @@ const (
 	VersionCondition         = "1.0.0"
 	VersionRetirement        = "1.0.0"
 	VersionFightExecution    = "1.0.0"
+	VersionSetbacks          = "1.0.0"
 )
 
 // ErrUnknownSubsystem is returned when an operation references a subsystem
@@ -43,7 +45,7 @@ func (s Subsystem) Valid() bool {
 	switch s {
 	case SubsystemPersonaGeneration, SubsystemDevelopment, SubsystemGoals,
 		SubsystemDecisionScoring, SubsystemMatchmaking, SubsystemCondition, SubsystemRetirement,
-		SubsystemFightExecution:
+		SubsystemFightExecution, SubsystemSetbacks:
 		return true
 	default:
 		return false
@@ -61,6 +63,7 @@ func AllSubsystems() []Subsystem {
 		SubsystemCondition,
 		SubsystemRetirement,
 		SubsystemFightExecution,
+		SubsystemSetbacks,
 	}
 }
 
@@ -84,6 +87,8 @@ func Version(s Subsystem) (string, error) {
 		return VersionRetirement, nil
 	case SubsystemFightExecution:
 		return VersionFightExecution, nil
+	case SubsystemSetbacks:
+		return VersionSetbacks, nil
 	default:
 		return "", ErrUnknownSubsystem
 	}

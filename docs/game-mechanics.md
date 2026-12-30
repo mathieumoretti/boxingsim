@@ -10,6 +10,7 @@ This document describes the core game mechanics for the Boxing Simulator, includ
 2. [Rest Period System](#rest-period-system)
 3. [Training System](#training-system)
 4. [Progression System](#progression-system)
+5. [Setbacks and Comebacks (AI Boxers)](#setbacks-and-comebacks-ai-boxers)
 
 ---
 
@@ -216,6 +217,54 @@ The earliest time at which the boxer can begin a new training session.
 
 ---
 
+## Setbacks and Comebacks (AI Boxers)
+
+AI boxers react deterministically to notable losses, implemented by the pure engine in `internal/setbacks` (no RNG, no I/O) and applied post-fight by `SetbackService`. Every reaction is decision-logged (`ai_decisions`, subsystem `setbacks`) and idempotent per fight.
+
+### Setback Taxonomy
+
+One setback type per lost fight, classified first-match-wins. All rank comparisons use the **power-score ranking**. Upsets are detected from the fight's own stored pre-ranks (`fights.data` → `boxer1_pre_rank`/`boxer2_pre_rank`); unranked (0) boxers never trigger an upset.
+
+| Type | Condition |
+|------|-----------|
+| `upset` | Lost, and the winner's pre-fight rank is numerically worse than the loser's by at least `UpsetMinRankGap` places (same convention as the fight engine's upset event). |
+| `first_loss` | Lost, and career losses now equal 1. |
+| `streak_broken` | Lost, and the consecutive-win streak before the fight was ≥ 3. |
+
+A draw is not a loss: no setback fires. Setbacks can recur on different fights; idempotency is per-fight (`UNIQUE(boxer_id, fight_id)` audit table).
+
+### Reaction Decision Table
+
+Reactions are additive — several branches may fire for one fight even though the type is exclusive — but exactly one decision row per fight lists all fired branches.
+
+| Condition | Reaction |
+|-----------|----------|
+| upset + ambition ≥ 60 | Goal revision: abandon active `rank_target` goals, insert a hand-built "build record" set (`record_target` at `wins + 5 + ambition/20`, `skill_target` on the weakest stat) using the standard priority formulas. |
+| upset + caution ≥ 60 | Raise temporary high-risk-opponent avoidance (below). |
+| first_loss + discipline < 40 | Training-emphasis nudge (logged; handled via normal goal re-selection). |
+| streak_broken + ambition ≥ 70 | Acknowledgment only, decision-logged. |
+| streak_broken + ambition < 40 | Goal revision to a lower-priority "build record" set. |
+| upset + total losses (including this one) ≥ 3 | Extend the avoidance window. |
+
+### Temporary High-Risk Avoidance
+
+- State lives on the boxer row: `setback_avoid_until` (game-time deadline, compared against the world clock) + `setback_avoid_higher_ranked` flag. Base window = **28 game days**; extended = **56 game days** (replaces the base window on the same flag).
+- While active, AI matchmaking drops candidates ranked ≥ `UpsetMinRankGap` places better than the subject; when that leaves no candidates, the boxer's matchmaking run skips with reason `avoid_high_risk`.
+- Scope: candidate filter only — an avoiding boxer can still be picked as someone else's opponent. The flag expires by game time; no cleanup job needed.
+
+### Comeback Path
+
+A bounded, deterministic comeback fires at most once per boxer (decision-log anchor `"comeback"`), evaluated in the same post-fight hook right after setback processing. All bounds must hold:
+
+- Potential ≥ 65
+- Age < 34
+- Current power-score rank worse than stored historical peak (`personas.peak_rank`) by ≥ 10 places — an unknown peak fails closed; unranked-with-known-peak counts as an infinite drop
+- At least one prior resolved `rank_target` ambition goal below the current rank
+
+Effect: inserts one `rank_target` goal toward `max(1, peak/2)` with priority `0.6 + ambition/100`, and records a minor-importance world event (`EventGoalSetbackComeback`). Retired boxers never come back.
+
+---
+
 ## Related Documentation
 
 - [Game Design Document](game-design-document.md) - High-level game overview and architecture
@@ -229,3 +278,4 @@ The earliest time at which the boxer can begin a new training session.
 | Version | Date | Author | Changes |
 |---------|------|--------|---------|
 | 1.0.0 | September 2026 | Initial | Created rest period mechanics documentation (MAT-94) |
+| 1.1.0 | December 2026 | MAT-198 | Added setbacks and comebacks (AI boxers) section |

@@ -548,6 +548,10 @@ func (s *FightService) SimulateFight(fightID int) error {
 		"method":        "decision", // default to decision
 		"xp_gained":     experienceGain,
 		"is_knockout":   false,
+		// Pre-fight power-score ranks (MAT-198 setback classification; MAT-181
+		// EventUpset reads the same snapshot). 0 = unranked.
+		"boxer1_pre_rank": preRank1,
+		"boxer2_pre_rank": preRank2,
 	}
 
 	if winnerID != nil && !isDraw {

@@ -168,6 +168,24 @@ func (s *GoalStore) HasAchievedGoalOfType(ctx context.Context, boxerID int, goal
 	return n > 0, nil
 }
 
+// HasResolvedRankGoalBelow reports whether the boxer has at least one
+// resolved (achieved|abandoned) rank_target whose target rank is strictly
+// below the given current rank — i.e. a prior ambition goal "left behind" as
+// they fell down the rankings (MAT-198 comeback bound, spec §4).
+func (s *GoalStore) HasResolvedRankGoalBelow(ctx context.Context, boxerID int, currentRank int) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM goals
+		WHERE boxer_id = $1 AND type = 'rank_target'
+		  AND status IN ('achieved', 'abandoned')
+		  AND (params->>'rank')::int > $2`,
+		boxerID, currentRank).Scan(&n)
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 // ResolveTx moves an active goal to a terminal status inside the caller's
 // transaction. Resolving an already-resolved goal returns ErrGoalAlreadyResolved
 // (one-shot lifecycle). An empty note is stored as NULL.

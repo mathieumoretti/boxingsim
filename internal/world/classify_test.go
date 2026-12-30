@@ -61,7 +61,7 @@ func TestClassify_Rivalry(t *testing.T) {
 }
 
 func TestEventTypeValid(t *testing.T) {
-	for _, e := range []EventType{EventFightResult, EventUpset, EventRankMovement, EventRetirement, EventGoalAchieved, EventRivalryFormed, EventRivalryEscalated} {
+	for _, e := range []EventType{EventFightResult, EventUpset, EventRankMovement, EventRetirement, EventGoalAchieved, EventRivalryFormed, EventRivalryEscalated, EventGoalSetbackComeback} {
 		if !e.Valid() {
 			t.Errorf("%s must be valid", e)
 		}

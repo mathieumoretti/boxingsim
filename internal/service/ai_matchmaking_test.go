@@ -16,6 +16,7 @@ import (
 	"github.com/mormm/boxing/internal/model"
 	"github.com/mormm/boxing/internal/platform/logger"
 	"github.com/mormm/boxing/internal/store"
+	"github.com/mormm/boxing/internal/world"
 )
 
 var matchmakingNow = domain.FromTime(time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC))
@@ -120,6 +121,9 @@ func addRestEvent(t *testing.T, database *sql.DB, boxerID int) {
 	}
 }
 
+// newMatchmakingService wires the service with the setback store and the
+// default upset gap (the worker passes its configured rules; tests pin the
+// world default of 3).
 func newMatchmakingService(t *testing.T, database *sql.DB) *MatchmakingService {
 	t.Helper()
 	return NewMatchmakingService(
@@ -129,8 +133,45 @@ func newMatchmakingService(t *testing.T, database *sql.DB) *MatchmakingService {
 		store.NewGoalStore(database),
 		store.NewFightStore(database),
 		store.NewRankingsStore(database),
+		store.NewSetbackStore(database),
+		world.DefaultImportanceRules.UpsetMinRankGap,
 		*logger.New("matchmaking_test"),
 	)
+}
+
+// createAIBoxerWithWins inserts an AI boxer with an explicit career record so a
+// test can place it deterministically in the power-score ranking
+// (score = wins*2 + knockouts + level*3).
+func createAIBoxerWithWins(t *testing.T, database *sql.DB, aiUserID int, name string, level, wins, losses int) int {
+	t.Helper()
+	var id int
+	err := database.QueryRow(`
+		INSERT INTO boxers (user_id, name, position_x, position_y, health, energy, strength, defense, agility, level, fatigue_score, wins, losses)
+		VALUES ($1, $2, 0, 0, 100, 100, 70, 60, 80, $3, 0, $4, $5)
+		RETURNING id`, aiUserID, name, level, wins, losses).Scan(&id)
+	if err != nil {
+		t.Fatalf("create AI boxer %q: %v", name, err)
+	}
+	return id
+}
+
+// setAvoidance sets the MAT-198 high-risk-avoidance flag directly (the service
+// path is covered by the setback integration tests; here the flag is fixture
+// state).
+func setAvoidance(t *testing.T, database *sql.DB, boxerID int, until time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := database.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := store.NewSetbackStore(database).SetAvoidanceTx(ctx, tx, boxerID, until); err != nil {
+		t.Fatalf("set avoidance: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
 }
 
 // readyPair creates a ready AI subject (persona + rank_target goal) and a
@@ -448,6 +489,131 @@ func TestRunBatch_BoundedOrder(t *testing.T) {
 		if o.OpponentID == 0 {
 			t.Fatalf("boxer %d: no selection (reason %q), expected a ready pick", o.BoxerID, o.Reason)
 		}
+	}
+}
+
+// MAT-198 §3: while the high-risk-avoidance flag is active, candidates ranked
+// better than the subject by >= UpsetMinRankGap are dropped; if only
+// high-risk candidates remain, the run skips with reason "avoid_high_risk";
+// after the flag expires in game time the candidate is admitted again.
+//
+// Ranks here are power-score ranks over the WHOLE active roster (rank 1 = best),
+// so a meaningful gap needs enough fillers to push the subject's rank past the
+// upset threshold: the subject sits at rank 7 with six level-10 fillers ranked
+// above it, and the high-risk candidate at rank 2 — a 5-place gap, well past
+// the default gap of 3. A single nearby rival (rank 6) is only 1 place better
+// and must NOT be treated as high-risk.
+func TestRun_AvoidanceFiltersHighRiskCandidates(t *testing.T) {
+	t.Parallel()
+	database := setupMatchmakingTest(t)
+	aiUserID := createAIUser(t, database)
+
+	// Subject: level 10, 2 wins -> power score 4 + 0 + 30 = 34 (rank 7 below).
+	subject := createAIBoxerWithWins(t, database, aiUserID, "MM Avoid Subject", 10, 2, 0)
+	addPersona(t, database, subject, 50, 70) // caution >= 60 persona
+	addGoal(t, database, subject, "rank_target", map[string]any{"criterion": "overall", "rank": 5})
+
+	// A "high-risk" candidate is one ranked better than the subject by >= the
+	// upset gap (default 3): its rank number is at least 3 SMALLER. The subject
+	// must therefore sit low in the ranking for any candidate to qualify, so the
+	// roster seeds enough higher-ranked boxers to push it down, then asserts the
+	// resulting ranks rather than assuming them (power score = wins*2 + knockouts
+	// + level*3 over the whole active roster).
+	for i := range 6 {
+		id := createAIBoxerWithWins(t, database, aiUserID, fmt.Sprintf("MM High %d", i), 10, 20+i, 0)
+		addPersona(t, database, id, 50, 50)
+	}
+	// `near` sits one place BELOW the subject (score 32 vs 34): within the gap, so
+	// never high-risk. `filler` is well below; `top` far above.
+	near := createAIBoxerWithWins(t, database, aiUserID, "MM Near", 10, 1, 0)     // score 32
+	filler := createAIBoxerWithWins(t, database, aiUserID, "MM Filler", 10, 0, 0) // score 30
+	top := createAIBoxerWithWins(t, database, aiUserID, "MM Top", 10, 40, 1)      // score 110
+	addPersona(t, database, near, 50, 50)
+	addPersona(t, database, filler, 50, 50)
+	addPersona(t, database, top, 50, 50)
+
+	svc := newMatchmakingService(t, database)
+	now := matchmakingNow.AsTime()
+
+	// Pin the rank relationships this test depends on: the subject is ranked at
+	// least upsetGap places below `top` (so `top` is high-risk) and `near` is
+	// within the gap of it (so `near` is not).
+	rankOf := func(id int) int {
+		pos, err := svc.rankingsStore.GetRankingByPosition(context.Background(), id, model.RankingByPowerScore)
+		if err != nil || pos == nil {
+			t.Fatalf("rank lookup for %d: %v", id, err)
+		}
+		return pos.Rank
+	}
+	subjectRank, topRank, nearRank := rankOf(subject), rankOf(top), rankOf(near)
+	gap := world.DefaultImportanceRules.UpsetMinRankGap
+	if subjectRank-topRank < gap {
+		t.Fatalf("fixture: subject rank %d is only %d places below top rank %d, want >= %d",
+			subjectRank, subjectRank-topRank, topRank, gap)
+	}
+	// `near` must be within the gap of the subject (or below it), i.e. NOT
+	// ranked >= gap places better: its rank number is > subjectRank - gap.
+	if nearRank <= subjectRank-gap {
+		t.Fatalf("fixture: `near` (rank %d) is unexpectedly high-risk vs subject rank %d (gap %d)",
+			nearRank, subjectRank, gap)
+	}
+
+	// (a) Flag inactive: every candidate is eligible; the subject picks one.
+	base := runMatchmaking(t, svc, subject)
+	if base.OpponentID == 0 {
+		t.Fatalf("baseline run selected nobody (reason %q), want a selection", base.Reason)
+	}
+
+	// (b) Flag active: every candidate ranked >= gap places above the subject is
+	// dropped; the ones within the gap (and below it) stay selectable.
+	setAvoidance(t, database, subject, now.Add(28*24*time.Hour))
+	out := runMatchmaking(t, svc, subject)
+	if out.OpponentID == top {
+		t.Fatalf("avoidance active but high-risk candidate %d was selected", top)
+	}
+	if out.OpponentID != near && out.OpponentID != filler {
+		t.Fatalf("OpponentID = %d, want %d or %d (the non-high-risk candidates)", out.OpponentID, near, filler)
+	}
+	row := lastDecision(t, database, subject)
+	for _, c := range row.Candidates {
+		if c.ID == top {
+			t.Fatalf("high-risk candidate %d appears in logged candidates: %+v", top, row.Candidates)
+		}
+	}
+
+	// (c) Flag active with only high-risk candidates left: rest events (which
+	// filter candidacy without shifting ranks, unlike retirement) exclude every
+	// candidate except `top`. The sole remaining candidate is verified >= gap
+	// places above, so the run must skip "avoid_high_risk" rather than pick it.
+	rows, err := database.Query(`SELECT id FROM boxers WHERE id NOT IN ($1, $2)`, subject, top)
+	if err != nil {
+		t.Fatalf("list candidates: %v", err)
+	}
+	var others []int
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			t.Fatalf("scan candidate: %v", err)
+		}
+		others = append(others, id)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatalf("close rows: %v", err)
+	}
+	for _, id := range others {
+		addRestEvent(t, database, id)
+	}
+	only := runMatchmaking(t, svc, subject)
+	assertSkip(t, database, subject, "avoid_high_risk", only)
+
+	// (d) Flag expires in game time: the high-risk candidate is admitted again.
+	setAvoidance(t, database, subject, now.Add(-time.Hour)) // already expired
+	back := runMatchmaking(t, svc, subject)
+	if back.OpponentID != top {
+		t.Fatalf("after expiry OpponentID = %d, want %d (high-risk admitted again)", back.OpponentID, top)
 	}
 }
 

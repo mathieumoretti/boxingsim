@@ -15,6 +15,7 @@ import (
 	"github.com/mormm/boxing/internal/platform/logger"
 	"github.com/mormm/boxing/internal/service"
 	"github.com/mormm/boxing/internal/store"
+	"github.com/mormm/boxing/internal/world"
 )
 
 var mmFixedNow = domain.FromTime(time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC))
@@ -29,6 +30,8 @@ func newMatchmakingSvc(t *testing.T, database *sql.DB) *service.MatchmakingServi
 		store.NewGoalStore(database),
 		store.NewFightStore(database),
 		store.NewRankingsStore(database),
+		store.NewSetbackStore(database),
+		world.DefaultImportanceRules.UpsetMinRankGap,
 		*logger.New("matchmaking_integration_test"),
 	)
 }

@@ -43,6 +43,7 @@ type EventProcessor struct {
 	goalSvc        *GoalService        // MAT-184: post-fight AI career-goal evaluation
 	conditionSvc   *ConditionService   // MAT-186: autonomous AI train/rest/idle decisions
 	retirementSvc  *RetirementService  // MAT-187: AI career termination (age/streak/goal/burnout)
+	setbackSvc     *SetbackService     // MAT-198: post-fight setback reactions + comeback gate
 }
 
 // SetFightStore injects the fight store used to cancel fights whose simulation
@@ -82,6 +83,12 @@ func (p *EventProcessor) SetConditionService(s *ConditionService) {
 // development service alone and no AI boxer ever retires).
 func (p *EventProcessor) SetRetirementService(s *RetirementService) {
 	p.retirementSvc = s
+}
+
+// SetSetbackService injects the MAT-198 setback service (optional: when a
+// worker has not wired it in, no AI boxer ever reacts to setbacks or comes back).
+func (p *EventProcessor) SetSetbackService(s *SetbackService) {
+	p.setbackSvc = s
 }
 
 // NewEventProcessor creates a new EventProcessor instance.
@@ -380,6 +387,22 @@ func (p *EventProcessor) executeFight(ctx context.Context, event *model.Schedule
 			}
 			if err := p.goalSvc.OnFightCompleted(ctx, domain.BoxerID(*f.Boxer2ID), fightID, event.EventTime); err != nil {
 				return fmt.Errorf("goal processing for boxer %d: %w", *f.Boxer2ID, err)
+			}
+		}
+	}
+
+	// MAT-198: run the setback pipeline for both participants after goal
+	// evaluation (order matters: setback-revised goals are evaluated by the
+	// goal service at the NEXT completed fight, not this one). Anchored to the
+	// event's game time; a failure propagates so the worker retries, and the
+	// decision-log guard makes the retry a no-op.
+	if p.setbackSvc != nil {
+		if f, ferr := p.fightService.GetByID(fightID); ferr == nil && f != nil && f.Boxer1ID != nil && f.Boxer2ID != nil {
+			if err := p.setbackSvc.OnFightCompleted(ctx, domain.BoxerID(*f.Boxer1ID), fightID, event.EventTime); err != nil {
+				return fmt.Errorf("setback processing for boxer %d: %w", *f.Boxer1ID, err)
+			}
+			if err := p.setbackSvc.OnFightCompleted(ctx, domain.BoxerID(*f.Boxer2ID), fightID, event.EventTime); err != nil {
+				return fmt.Errorf("setback processing for boxer %d: %w", *f.Boxer2ID, err)
 			}
 		}
 	}

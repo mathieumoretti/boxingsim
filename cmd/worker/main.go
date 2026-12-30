@@ -218,10 +218,16 @@ func main() {
 		cfg.Condition.TrainEnergyFloor, cfg.Condition.FightLeadHours, *lg)
 
 	// MAT-190: Initialize the AI fight-scheduling driver (autonomous
-	// AI-vs-AI booking built on MAT-189's matchmaking engine).
+	// AI-vs-AI booking built on MAT-189's matchmaking engine). The setback store
+	// + upset gap wire MAT-198's high-risk avoidance filter into candidate
+	// selection; an unconfigured gap falls back to the world default.
+	upsetGap := eventRules.UpsetMinRankGap
+	if upsetGap <= 0 {
+		upsetGap = world.DefaultImportanceRules.UpsetMinRankGap
+	}
 	matchmakingService := service.NewMatchmakingService(
 		db.DB, boxerStore, store.NewPersonaStore(db.DB), store.NewGoalStore(db.DB),
-		fightStore, rankingsStore, *lg)
+		fightStore, rankingsStore, store.NewSetbackStore(db.DB), upsetGap, *lg)
 	schedulingService := service.NewAISchedulingService(
 		matchmakingService, boxerStore, fightStore, eventStore, db.DB, cfg.AIScheduling, *lg)
 
@@ -243,6 +249,15 @@ func main() {
 	eventProcessor.SetRetirementService(retirementService) // MAT-187
 	retirementService.SetWorldEvents(worldEventStore)      // MAT-181
 	retirementService.SetNewsEmitter(newsEmitter)          // MAT-192
+
+	// MAT-198: Initialize setback service for post-fight AI reactions + comeback gate.
+	setbackStore := store.NewSetbackStore(db.DB)
+	setbackService := service.NewSetbackService(
+		db.DB, boxerStore, store.NewPersonaStore(db.DB), fightStore, rankingsStore,
+		store.NewGoalStore(db.DB), setbackStore, *lg)
+	eventProcessor.SetSetbackService(setbackService) // MAT-198
+	setbackService.SetWorldEvents(worldEventStore)   // MAT-181
+	setbackService.SetNewsEmitter(newsEmitter)       // MAT-192
 
 	// MAT-143: Initialize cleanup service for old failed events
 	cleanupService := service.NewEventCleanupService(eventStore, fightStore, cfg.Events.Cleanup, lg)
