@@ -133,6 +133,8 @@ func main() {
 	var careerHandler *handler.CareerHandler
 	var worldFightsHandler *handler.WorldFightsHandler
 	var newsHandler *handler.NewsHandler
+	var newsReadHandler *handler.NewsReadHandler
+	var worldPulseHandler *handler.WorldPulseHandler
 
 	if dbConn != nil {
 		boxerHandler = handler.NewBoxerHandler(boxerStore, scheduledEventStore, store.NewPersonaStore(dbConn.DB), store.NewGoalStore(dbConn.DB), dbConn.DB, time.Duration(cfg.Goals.MaxAgeDays)*24*time.Hour)
@@ -165,7 +167,10 @@ func main() {
 		))
 		careerHandler = handler.NewCareerHandler(careerService)
 		worldFightsHandler = handler.NewWorldFightsHandler(schedulingService, dbConn.DB)
-		newsHandler = handler.NewNewsHandler(service.NewNewsService(store.NewNewsStore(dbConn.DB)))
+		newsStore := store.NewNewsStore(dbConn.DB)
+		newsHandler = handler.NewNewsHandler(service.NewNewsService(newsStore))
+		newsReadHandler = handler.NewNewsReadHandler(newsStore, dbConn.DB) // MAT-203
+		worldPulseHandler = handler.NewWorldPulseHandler(store.NewWorldEventStore(dbConn.DB), dbConn.DB)
 	}
 
 	// Setup router
@@ -256,8 +261,14 @@ func main() {
 	// News feed - public (generated headlines over world events, MAT-195)
 	router.HandleFunc("/news", newsHandler.List).Methods("GET")
 
+	// News read state - protected (per-player unread marker, MAT-203)
+	protectedRouter.HandleFunc("/news/read", newsReadHandler.MarkRead).Methods("POST")
+
 	// World fight calendar - public (the shared AI-vs-AI circuit, MAT-190)
 	router.HandleFunc("/world/fights", worldFightsHandler.GetFights).Methods("GET")
+
+	// World pulse - public (dashboard one-line world summary, MAT-203)
+	router.HandleFunc("/world/pulse", worldPulseHandler.GetPulse).Methods("GET")
 
 	// Training completion endpoint - protected with authentication middleware
 	protectedRouter.HandleFunc("/training/{id}/complete", trainingHandler.CompleteTraining).Methods("POST")

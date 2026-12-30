@@ -11,6 +11,8 @@
 import React, { useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
 import MiniWorldClock from './MiniWorldClock';
+import useUnreadNews from '../hooks/useUnreadNews';
+import { getUser } from '../utils/auth';
 
 const navLinks = [
   { to: '/dashboard', icon: '📊', label: 'Dashboard' },
@@ -53,6 +55,13 @@ export function MobileNavigationDrawer({ isOpen, onClose }) {
   const handleLinkClick = () => {
     onClose();
   };
+
+  // Unread news dot (MAT-203), same source as the desktop Navigation.
+  const currentUser = getUser();
+  const { hasUnread } = useUnreadNews(null, {
+    enabled: Boolean(currentUser),
+    userId: currentUser?.id ?? null,
+  });
 
   return (
     <>
@@ -104,6 +113,14 @@ export function MobileNavigationDrawer({ isOpen, onClose }) {
                     {link.icon}
                   </span>
                   <span>{link.label}</span>
+                  {/* Unread indicator (MAT-203) */}
+                  {link.to === '/news' && hasUnread && (
+                    <span
+                      className="ml-auto w-2.5 h-2.5 rounded-full bg-danger shrink-0"
+                      aria-label="New news available"
+                      data-testid="news-unread-dot"
+                    />
+                  )}
                 </NavLink>
               </li>
             ))}

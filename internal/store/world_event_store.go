@@ -156,6 +156,37 @@ func (s *WorldEventStore) List(ctx context.Context, f WorldEventFilter, limit, o
 	return out, nil
 }
 
+// CountEventsSince returns per-type counts of world events with
+// occurred_at >= since (MAT-203 world pulse). The window predicate rides the
+// idx_we_occurred_at index; GROUP BY bounds the result to the closed event
+// taxonomy (≤ 8 rows), so no LIMIT is needed. Types with zero events are
+// absent from the map.
+func (s *WorldEventStore) CountEventsSince(ctx context.Context, since time.Time) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT type, COUNT(*)
+		FROM world_events
+		WHERE occurred_at >= $1
+		GROUP BY type`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	counts := make(map[string]int)
+	for rows.Next() {
+		var eventType string
+		var count int
+		if err := rows.Scan(&eventType, &count); err != nil {
+			return nil, err
+		}
+		counts[eventType] = count
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return counts, nil
+}
+
 // nullIfZero maps 0 to NULL so zero values mean "not present".
 func nullIfZero(v int) any {
 	if v == 0 {

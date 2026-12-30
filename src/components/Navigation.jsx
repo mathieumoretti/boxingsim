@@ -10,6 +10,8 @@
 
 import React from 'react';
 import { NavLink } from 'react-router-dom';
+import useUnreadNews from '../hooks/useUnreadNews';
+import { getUser } from '../utils/auth';
 
 const Navigation = ({ activeView }) => {
   const navItems = [
@@ -23,6 +25,14 @@ const Navigation = ({ activeView }) => {
   const handleClick = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  // Unread news dot (MAT-203): resolved from the logged-in user's first boxer;
+  // no user → hook disabled, no dot.
+  const currentUser = getUser();
+  const { hasUnread } = useUnreadNews(null, {
+    enabled: Boolean(currentUser),
+    userId: currentUser?.id ?? null,
+  });
 
   return (
     <nav className="flex justify-center items-center py-2" aria-label="Primary navigation">
@@ -52,6 +62,15 @@ const Navigation = ({ activeView }) => {
               <span className="md:hidden text-xl leading-none" aria-hidden="true">
                 {item.icon}
               </span>
+
+              {/* Unread indicator (MAT-203) */}
+              {item.to === '/news' && hasUnread && (
+                <span
+                  className="absolute top-1 right-1 w-2 h-2 rounded-full bg-danger"
+                  aria-label="New news available"
+                  data-testid="news-unread-dot"
+                />
+              )}
             </NavLink>
           </li>
         ))}
