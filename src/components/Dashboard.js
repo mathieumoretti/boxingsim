@@ -14,6 +14,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import TopBar from './TopBar';
 import MiniWorldClock from './MiniWorldClock';
+import DashboardWorldSection from './DashboardWorldSection';
 import LoadingSpinner from './ui/LoadingSpinner';
 import { ErrorDisplay } from './ErrorDisplay';
 import { SkipLink } from './SkipLink';
@@ -27,6 +28,7 @@ const Dashboard = ({ user }) => {
   const [recentActivity, setRecentActivity] = useState([]);
   const [quickStats, setQuickStats] = useState({});
   const [worldTime, setWorldTime] = useState(null);
+  const [playerBoxers, setPlayerBoxers] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -76,6 +78,7 @@ const Dashboard = ({ user }) => {
 
       const boxers = Array.isArray(boxersData) ? boxersData : [];
       const fights = Array.isArray(fightsData) ? fightsData : [];
+      setPlayerBoxers(boxers); // feeds the world section's relevance filter (MAT-203)
 
       // Calculate notifications (boxers needing attention)
       const now = new Date(worldTime?.current_game_time || new Date());
@@ -209,6 +212,10 @@ const Dashboard = ({ user }) => {
       <TopBar currentUser={currentUser} onLogout={handleLogout} />
 
       <main id="main-content" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 focus:outline-none" tabIndex="-1">
+        {/* World section (MAT-203): player headlines, their fights, world pulse.
+            Refreshes on the existing 5s world-time poll via `tick`. */}
+        <DashboardWorldSection boxers={playerBoxers} tick={worldTime?.current_game_time} />
+
         {/* Quick Stats Row */}
         <section className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8" aria-label="Quick statistics">
           <StatCard
