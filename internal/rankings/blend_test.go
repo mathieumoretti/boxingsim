@@ -22,10 +22,10 @@ func boxerDraws(order, opponentID int) FightResult {
 }
 
 func TestBlendScore_FormBeatsStalenessEqualCareerPoints(t *testing.T) {
-	// Two boxers with identical lifetime records (3W-2L over 5 fights each),
-	// but boxer A won his last 2 while boxer B lost his last 2.
-	// Boxer A is ranked as Boxer1ID=1; boxer B shares the same history shape
-	// but we score him separately by giving him his own fight set.
+	// Two boxers with identical lifetime records (3W-2L each over their own
+	// 5-fight histories), but boxer A won his last 2 while boxer B lost his
+	// last 2. Each is scored from a separate history where he is Boxer1ID=1;
+	// equal career points isolate the recency component as the differentiator.
 	cfg := DefaultBlendConfig()
 
 	historyA := []FightResult{

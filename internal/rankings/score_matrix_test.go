@@ -55,8 +55,6 @@ func fight(order, b1, b2 int, winner *int) FightResult {
 	return FightResult{Boxer1ID: b1, Boxer2ID: b2, WinnerID: winner, Order: order}
 }
 
-func winPtr(id int) *int { return &id }
-
 type fixture struct {
 	name    string
 	history []FightResult
@@ -169,32 +167,32 @@ func equalInts(a, b []int) bool {
 // Both finish 3W-2L; boxer 1's last two are wins, boxer 2's last two are losses.
 func formBeatsStalenessHistory() []FightResult {
 	return []FightResult{
-		fight(0, 1, 10, winPtr(1)),  // 1: W
-		fight(1, 2, 11, winPtr(2)),  // 2: W
-		fight(2, 1, 12, winPtr(10)), // 1: L
-		fight(3, 2, 13, winPtr(11)), // 2: L
-		fight(4, 1, 14, winPtr(1)),  // 1: W
-		fight(5, 2, 15, winPtr(2)),  // 2: W
-		fight(6, 1, 16, winPtr(10)), // 1: L
-		fight(7, 2, 17, winPtr(11)), // 2: L
-		fight(8, 1, 18, winPtr(1)),  // 1: W (last)
-		fight(9, 2, 19, winPtr(12)), // 2: L (last)
+		fight(0, 1, 10, intPtr(1)),  // 1: W
+		fight(1, 2, 11, intPtr(2)),  // 2: W
+		fight(2, 1, 12, intPtr(10)), // 1: L
+		fight(3, 2, 13, intPtr(11)), // 2: L
+		fight(4, 1, 14, intPtr(1)),  // 1: W
+		fight(5, 2, 15, intPtr(2)),  // 2: W
+		fight(6, 1, 16, intPtr(10)), // 1: L
+		fight(7, 2, 17, intPtr(11)), // 2: L
+		fight(8, 1, 18, intPtr(1)),  // 1: W (last)
+		fight(9, 2, 19, intPtr(12)), // 2: L (last)
 	}
 }
 
 // sparseBoxersHistory: boxer 3 has 2 fights; boxer 4 has 8 mediocre fights.
 func sparseBoxersHistory() []FightResult {
 	return []FightResult{
-		fight(0, 3, 10, winPtr(3)),  // 3 fight 1: W
-		fight(1, 3, 11, winPtr(11)), // 3 fight 2: L
-		fight(2, 4, 12, winPtr(4)),  // 4: W
-		fight(3, 4, 13, winPtr(13)), // 4: L
-		fight(4, 4, 14, winPtr(4)),  // 4: W
-		fight(5, 4, 15, winPtr(15)), // 4: L
-		fight(6, 4, 16, winPtr(4)),  // 4: W
-		fight(7, 4, 17, winPtr(17)), // 4: L
-		fight(8, 4, 18, winPtr(4)),  // 4: W
-		fight(9, 4, 19, winPtr(19)), // 4: L
+		fight(0, 3, 10, intPtr(3)),  // 3 fight 1: W
+		fight(1, 3, 11, intPtr(11)), // 3 fight 2: L
+		fight(2, 4, 12, intPtr(4)),  // 4: W
+		fight(3, 4, 13, intPtr(13)), // 4: L
+		fight(4, 4, 14, intPtr(4)),  // 4: W
+		fight(5, 4, 15, intPtr(15)), // 4: L
+		fight(6, 4, 16, intPtr(4)),  // 4: W
+		fight(7, 4, 17, intPtr(17)), // 4: L
+		fight(8, 4, 18, intPtr(4)),  // 4: W
+		fight(9, 4, 19, intPtr(19)), // 4: L
 	}
 }
 
@@ -203,14 +201,14 @@ func sparseBoxersHistory() []FightResult {
 // equal lifetime points, opposite trajectories.
 func veteranVsProspectHistory() []FightResult {
 	return []FightResult{
-		fight(0, 5, 10, winPtr(5)),  // vet W
-		fight(1, 6, 11, winPtr(11)), // prospect L
-		fight(2, 5, 12, winPtr(5)),  // vet W
-		fight(3, 6, 13, winPtr(13)), // prospect L
-		fight(4, 5, 14, winPtr(14)), // vet L
-		fight(5, 6, 15, winPtr(6)),  // prospect W
-		fight(6, 5, 16, winPtr(16)), // vet L
-		fight(7, 6, 17, winPtr(6)),  // prospect W
+		fight(0, 5, 10, intPtr(5)),  // vet W
+		fight(1, 6, 11, intPtr(11)), // prospect L
+		fight(2, 5, 12, intPtr(5)),  // vet W
+		fight(3, 6, 13, intPtr(13)), // prospect L
+		fight(4, 5, 14, intPtr(14)), // vet L
+		fight(5, 6, 15, intPtr(6)),  // prospect W
+		fight(6, 5, 16, intPtr(16)), // vet L
+		fight(7, 6, 17, intPtr(6)),  // prospect W
 	}
 }
 
@@ -221,7 +219,7 @@ func drawHeavyHistory() []FightResult {
 		fight(1, 8, 11, nil),
 		fight(2, 7, 12, nil),
 		fight(3, 8, 13, nil),
-		fight(4, 7, 14, winPtr(7)),
+		fight(4, 7, 14, intPtr(7)),
 		fight(5, 8, 15, nil),
 		fight(6, 7, 16, nil),
 		fight(7, 8, 17, nil),
