@@ -13,32 +13,7 @@ import StatDisplay from './ui/StatDisplay';
 import FightBadge from './FightBadge';
 import RestingBadge from './RestingBadge';
 import { fetchActiveTrainingSessions } from '../api/training';
-
-/**
- * Generate consistent avatar emoji based on name hash
- */
-const getAvatarEmoji = (name) => {
-  const avatars = ['🥊', '💪', '🏆', '⚡', '🔥', '🛡️', '🎯', '😤'];
-  if (!name) return avatars[0];
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = ((hash << 5) - hash) + name.charCodeAt(i);
-    hash |= 0;
-  }
-  return avatars[Math.abs(hash) % avatars.length];
-};
-
-/**
- * Calculate level tier for badge styling (1-5, champion at 5)
- */
-const getLevelTier = (level) => {
-  if (!level || level < 1) return 1;
-  if (level <= 10) return 1;
-  if (level <= 25) return 2;
-  if (level <= 50) return 3;
-  if (level <= 100) return 4;
-  return 5; // Champion tier
-};
+import { getAvatarEmoji, getLevelTier } from '../utils/boxerDisplay';
 
 /**
  * Format time remaining for training countdown
