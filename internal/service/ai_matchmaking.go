@@ -31,9 +31,10 @@ const (
 // The availability-gate reasons are owned by internal/availability (MAT-191);
 // only matchmaking-specific skips live here.
 const (
-	reasonNotAI        = "not_ai"
-	reasonNoGoals      = "no_goals"
-	reasonNoCandidates = "no_candidates"
+	reasonNotAI         = "not_ai"
+	reasonNoGoals       = "no_goals"
+	reasonNoCandidates  = "no_candidates"
+	reasonAvoidHighRisk = "avoid_high_risk" // MAT-198: every candidate was high-risk while avoidance is active
 )
 
 // Outcome is the result of one matchmaking run. OpponentID 0 means no
@@ -57,11 +58,15 @@ type MatchmakingService struct {
 	goalStore     *store.GoalStore
 	fightStore    *store.FightStore
 	rankingsStore *store.RankingsStore
+	setbackStore  *store.SetbackStore // MAT-198: high-risk avoidance flag (nil = filter disabled)
+	upsetGap      int                 // MAT-198: rank gap defining a "high-risk" candidate (<=0 = filter disabled)
 	decisions     *DecisionService
 	logger        logger.Logger
 }
 
-// NewMatchmakingService wires a MatchmakingService over db.
+// NewMatchmakingService wires a MatchmakingService over db. setbackStore may
+// be nil and upsetGap <= 0 to disable the MAT-198 avoidance filter; callers
+// pass world.DefaultImportanceRules.UpsetMinRankGap when unconfigured.
 func NewMatchmakingService(
 	db *sql.DB,
 	boxerStore *store.BoxerStore,
@@ -69,6 +74,8 @@ func NewMatchmakingService(
 	goalStore *store.GoalStore,
 	fightStore *store.FightStore,
 	rankingsStore *store.RankingsStore,
+	setbackStore *store.SetbackStore,
+	upsetGap int,
 	lg logger.Logger,
 ) *MatchmakingService {
 	return &MatchmakingService{
@@ -78,6 +85,8 @@ func NewMatchmakingService(
 		goalStore:     goalStore,
 		fightStore:    fightStore,
 		rankingsStore: rankingsStore,
+		setbackStore:  setbackStore,
+		upsetGap:      upsetGap,
 		decisions:     NewDecisionService(db),
 		logger:        lg,
 	}
@@ -180,11 +189,37 @@ func (s *MatchmakingService) Run(ctx context.Context, boxerID int, now domain.Ga
 		return Outcome{}, fmt.Errorf("matchmaking: check personas %d: %w", boxerID, err)
 	}
 
+	// (3) Selection (pure engine, seeded by the ADR formula). The subject's rank
+	// is read before candidate assembly: MAT-198's avoidance filter needs it to
+	// judge which candidates are high-risk.
+	myRank := s.powerRank(ctx, boxerID)
+
+	avoidActive := false
+	if s.setbackStore != nil {
+		active, _, aerr := s.setbackStore.GetAvoidance(ctx, boxerID, nowTime)
+		if aerr != nil {
+			return Outcome{}, fmt.Errorf("matchmaking: avoidance check %d: %w", boxerID, aerr)
+		}
+		avoidActive = active && s.upsetGap > 0
+	}
+
 	rivalTargets := rivalTargetIDs(goals)
 	engineCandidates := make([]matchmaking.Candidate, 0, len(opponents))
+	droppedHighRisk := false
 	for _, r := range opponents {
 		if r.Boxer == nil || r.IsActiveRest || r.Boxer.ID == boxerID || !aiIDs[r.Boxer.ID] {
 			continue
+		}
+		// MAT-198 §3: while high-risk avoidance is active, drop candidates ranked
+		// better than the subject by >= upsetGap. A better rank is a numerically
+		// SMALLER number, so "better by at least the gap" means
+		// myRank - candRank >= upsetGap. Unranked (0) boxers are never high-risk.
+		if avoidActive {
+			candRank := s.powerRank(ctx, r.Boxer.ID)
+			if candRank > 0 && myRank > 0 && myRank-candRank >= s.upsetGap {
+				droppedHighRisk = true
+				continue
+			}
 		}
 		engineCandidates = append(engineCandidates, matchmaking.Candidate{
 			ID:            r.Boxer.ID,
@@ -195,15 +230,13 @@ func (s *MatchmakingService) Run(ctx context.Context, boxerID int, now domain.Ga
 		})
 	}
 	if len(engineCandidates) == 0 {
-		return s.log(ctx, s.buildRecord(boxerID, now, actionSkip, 0, reasonNoCandidates, nil, nil, nil), Outcome{
-			BoxerID: boxerID, Reason: reasonNoCandidates, Utilities: map[string]float64{},
+		reason := reasonNoCandidates
+		if droppedHighRisk {
+			reason = reasonAvoidHighRisk
+		}
+		return s.log(ctx, s.buildRecord(boxerID, now, actionSkip, 0, reason, nil, nil, nil), Outcome{
+			BoxerID: boxerID, Reason: reason, Utilities: map[string]float64{},
 		})
-	}
-
-	// (3) Selection (pure engine, seeded by the ADR formula).
-	myRank := 0
-	if pos, perr := s.rankingsStore.GetRankingByPosition(ctx, boxerID, model.RankingByPowerScore); perr == nil && pos != nil {
-		myRank = pos.Rank
 	}
 	res := matchmaking.Evaluate(matchmaking.Input{
 		MyRank:     myRank,
@@ -256,6 +289,16 @@ func (s *MatchmakingService) RunBatch(ctx context.Context, boxerIDs []int, now d
 		outcomes = append(outcomes, outcome)
 	}
 	return outcomes, nil
+}
+
+// powerRank returns the boxer's current power-score rank, or 0 when unranked /
+// the lookup fails (a failed lookup must never fail matchmaking).
+func (s *MatchmakingService) powerRank(ctx context.Context, boxerID int) int {
+	pos, err := s.rankingsStore.GetRankingByPosition(ctx, boxerID, model.RankingByPowerScore)
+	if err != nil || pos == nil {
+		return 0
+	}
+	return pos.Rank
 }
 
 // hasUpcomingFight reports whether the boxer has a scheduled or in-progress

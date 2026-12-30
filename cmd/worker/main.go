@@ -218,10 +218,16 @@ func main() {
 		cfg.Condition.TrainEnergyFloor, cfg.Condition.FightLeadHours, *lg)
 
 	// MAT-190: Initialize the AI fight-scheduling driver (autonomous
-	// AI-vs-AI booking built on MAT-189's matchmaking engine).
+	// AI-vs-AI booking built on MAT-189's matchmaking engine). The setback store
+	// + upset gap wire MAT-198's high-risk avoidance filter into candidate
+	// selection; an unconfigured gap falls back to the world default.
+	upsetGap := eventRules.UpsetMinRankGap
+	if upsetGap <= 0 {
+		upsetGap = world.DefaultImportanceRules.UpsetMinRankGap
+	}
 	matchmakingService := service.NewMatchmakingService(
 		db.DB, boxerStore, store.NewPersonaStore(db.DB), store.NewGoalStore(db.DB),
-		fightStore, rankingsStore, *lg)
+		fightStore, rankingsStore, store.NewSetbackStore(db.DB), upsetGap, *lg)
 	schedulingService := service.NewAISchedulingService(
 		matchmakingService, boxerStore, fightStore, eventStore, db.DB, cfg.AIScheduling, *lg)
 

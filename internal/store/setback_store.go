@@ -5,8 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/lib/pq"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 // ErrSetbackAlreadyRecorded is returned by InsertTx when a setback row for
