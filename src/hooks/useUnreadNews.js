@@ -11,6 +11,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { fetchNewsForBoxer, markNewsRead as postNewsRead } from '../api/news';
+import { fetchUserBoxers } from '../api/users';
 
 export const LAST_SEEN_STORAGE_KEY = 'mat:lastSeenNews';
 
@@ -35,14 +36,38 @@ export function writeLastSeen(iso) {
 /**
  * Track whether the player has news they haven't seen.
  *
- * @param {number|null} boxerId - First boxer id used for relevance; null disables polling.
+ * Pass either a boxerId directly, or a userId (with the user's boxers fetched
+ * internally — used by nav indicators that only know the logged-in user).
+ *
+ * @param {number|null} boxerIdOrUserId - Boxer id for relevance filtering.
  * @param {Object} [options]
  * @param {boolean} [options.enabled=true] - Set false when there is no authenticated user.
+ * @param {number} [options.userId] - When set (and no boxerId), resolve the user's first boxer.
  * @returns {{ hasUnread: boolean, isLoading: boolean, markRead: () => Promise<void>, refresh: () => Promise<void> }}
  */
-export function useUnreadNews(boxerId, { enabled = true } = {}) {
+export function useUnreadNews(boxerIdOrUserId, { enabled = true, userId = null } = {}) {
   const [hasUnread, setHasUnread] = useState(false);
-  const [isLoading, setIsLoading] = useState(Boolean(enabled && boxerId));
+  const [isLoading, setIsLoading] = useState(Boolean(enabled && (boxerIdOrUserId || userId)));
+  const [resolvedBoxerId, setResolvedBoxerId] = useState(boxerIdOrUserId || null);
+
+  // Resolve the user's first boxer when only a userId is known.
+  useEffect(() => {
+    if (boxerIdOrUserId || !enabled || !userId) {
+      setResolvedBoxerId(boxerIdOrUserId || null);
+      return undefined;
+    }
+    let cancelled = false;
+    fetchUserBoxers(userId)
+      .then((boxers) => {
+        if (!cancelled) setResolvedBoxerId(boxers.length ? boxers[0].id : null);
+      })
+      .catch(() => {
+        if (!cancelled) setResolvedBoxerId(null);
+      });
+    return () => { cancelled = true; };
+  }, [boxerIdOrUserId, enabled, userId]);
+
+  const boxerId = boxerIdOrUserId || resolvedBoxerId;
 
   const refresh = useCallback(async () => {
     if (!boxerId) return;
