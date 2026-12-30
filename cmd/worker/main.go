@@ -244,6 +244,15 @@ func main() {
 	retirementService.SetWorldEvents(worldEventStore)      // MAT-181
 	retirementService.SetNewsEmitter(newsEmitter)          // MAT-192
 
+	// MAT-198: Initialize setback service for post-fight AI reactions + comeback gate.
+	setbackStore := store.NewSetbackStore(db.DB)
+	setbackService := service.NewSetbackService(
+		db.DB, boxerStore, store.NewPersonaStore(db.DB), fightStore, rankingsStore,
+		store.NewGoalStore(db.DB), setbackStore, *lg)
+	eventProcessor.SetSetbackService(setbackService) // MAT-198
+	setbackService.SetWorldEvents(worldEventStore)   // MAT-181
+	setbackService.SetNewsEmitter(newsEmitter)       // MAT-192
+
 	// MAT-143: Initialize cleanup service for old failed events
 	cleanupService := service.NewEventCleanupService(eventStore, fightStore, cfg.Events.Cleanup, lg)
 

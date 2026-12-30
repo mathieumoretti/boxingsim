@@ -141,8 +141,13 @@ func (s *SetbackService) OnFightCompleted(ctx context.Context, boxerID domain.Bo
 		return fmt.Errorf("fetch fight %d: %w", fightID, err)
 	}
 	// Only the loser of a decided fight processes setbacks; draws and wins are
-	// not losses.
+	// not losses — no setback pipeline work at all for them (no decision row).
 	lost := fight.WinnerID != nil && *fight.WinnerID != int(boxerID)
+	if !lost {
+		s.logger.Info("Post-fight setback processing: boxer did not lose, skipping",
+			"boxer_id", int(boxerID), "fight_id", fightID)
+		return nil
+	}
 
 	rank := 0
 	if pos, rerr := s.rankingsStore.GetRankingByPosition(ctx, int(boxerID), model.RankingByPowerScore); rerr == nil && pos != nil {

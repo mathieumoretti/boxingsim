@@ -51,7 +51,7 @@ func TestEvaluate(t *testing.T) {
 		{
 			name: "upset with high ambition revises goals",
 			in: Input{
-				Lost: true, WinnerPreRank: 6, LoserPreRank: 10, UpsetMinRankGap: 3,
+				Lost: true, WinnerPreRank: 10, LoserPreRank: 6, UpsetMinRankGap: 3,
 				TotalLossesAfter: 2, Ambition: 70, Caution: 50, Discipline: 50,
 			},
 			wantType:     TypeUpset,
@@ -69,7 +69,7 @@ func TestEvaluate(t *testing.T) {
 		{
 			name: "upset with high caution avoids high-risk opponents",
 			in: Input{
-				Lost: true, WinnerPreRank: 6, LoserPreRank: 10, UpsetMinRankGap: 3,
+				Lost: true, WinnerPreRank: 10, LoserPreRank: 6, UpsetMinRankGap: 3,
 				TotalLossesAfter: 2, Ambition: 50, Caution: 70, Discipline: 50,
 			},
 			wantType:     TypeUpset,
@@ -79,7 +79,7 @@ func TestEvaluate(t *testing.T) {
 		{
 			name: "upset on a three-loss slide extends avoidance",
 			in: Input{
-				Lost: true, WinnerPreRank: 6, LoserPreRank: 10, UpsetMinRankGap: 3,
+				Lost: true, WinnerPreRank: 10, LoserPreRank: 6, UpsetMinRankGap: 3,
 				TotalLossesAfter: 3, Ambition: 50, Caution: 50, Discipline: 50,
 			},
 			wantType:     TypeUpset,
@@ -89,7 +89,7 @@ func TestEvaluate(t *testing.T) {
 		{
 			name: "reactions are additive across branches",
 			in: Input{
-				Lost: true, WinnerPreRank: 6, LoserPreRank: 10, UpsetMinRankGap: 3,
+				Lost: true, WinnerPreRank: 10, LoserPreRank: 6, UpsetMinRankGap: 3,
 				TotalLossesAfter: 4, Ambition: 70, Caution: 70, Discipline: 50,
 			},
 			wantType:     TypeUpset,
@@ -126,7 +126,7 @@ func TestEvaluate(t *testing.T) {
 		{
 			name: "first-loss upset does not extend the window",
 			in: Input{
-				Lost: true, WinnerPreRank: 6, LoserPreRank: 10, UpsetMinRankGap: 3,
+				Lost: true, WinnerPreRank: 10, LoserPreRank: 6, UpsetMinRankGap: 3,
 				TotalLossesAfter: 1, Ambition: 70, Caution: 70, Discipline: 50,
 			},
 			wantType:     TypeUpset,

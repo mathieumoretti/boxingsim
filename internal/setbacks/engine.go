@@ -81,8 +81,11 @@ func Evaluate(in Input) Outcome {
 	if gap <= 0 {
 		gap = 3 // world.DefaultImportanceRules.UpsetMinRankGap, kept local (pure package)
 	}
+	// Same direction as internal/fight's EventUpset (fight.go): an upset is a
+	// winner whose pre-rank is WORSE (bigger number) than the loser's by at
+	// least the gap. WinnerPreRank: 6, LoserPreRank: 10 → not an upset.
 	isUpset := in.WinnerPreRank > 0 && in.LoserPreRank > 0 &&
-		in.LoserPreRank-in.WinnerPreRank >= gap
+		in.WinnerPreRank-in.LoserPreRank >= gap
 
 	var setback string
 	switch {
