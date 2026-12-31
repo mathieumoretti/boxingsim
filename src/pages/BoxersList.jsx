@@ -11,7 +11,7 @@
  * - Empty state and error handling
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import TopBar from '../components/TopBar';
 import BoxerCard from '../components/BoxerCard';
@@ -29,6 +29,13 @@ const BoxersList = ({ user, onLogout }) => {
   const [currentUser, setCurrentUser] = useState(null);
   const [worldTime, setWorldTime] = useState(null);
   const [fightData, setFightData] = useState({});
+
+  // Roster has rendered at least once — later refreshes update silently
+  // instead of blanking the grid behind the loading spinner.
+  const hasLoadedRef = useRef(false);
+  // Bumped per load cycle so slow background badge enrichment from a stale
+  // cycle can never clobber data from a newer one.
+  const loadGenRef = useRef(0);
 
   // Search and filter state (MAT-122)
   const [searchQuery, setSearchQuery] = useState('');
@@ -78,8 +85,13 @@ const BoxersList = ({ user, onLogout }) => {
   }, [currentUser]);
 
   const loadUserBoxers = useCallback(async (userId) => {
-    setIsLoading(true);
+    // Full-page spinner only when there is nothing to show yet — periodic
+    // refreshes update silently so the roster grid never blanks out.
+    if (!hasLoadedRef.current) {
+      setIsLoading(true);
+    }
     setError('');
+    const gen = ++loadGenRef.current;
 
     try {
       const [boxersResponse, fightsResponse] = await Promise.all([
@@ -93,28 +105,41 @@ const BoxersList = ({ user, onLogout }) => {
       if (boxersResponse.ok) {
         boxersArray = Array.isArray(boxersData) ? boxersData : [];
 
-        // Attach each boxer's active training session so cards can show
-        // a training badge without extra per-card requests
-        boxersArray = await Promise.all(boxersArray.map(async (boxer) => {
-          try {
-            const sessionResponse = await authenticatedFetch(
-              `${API_BASE_URL}/boxers/${boxer.id}/training-sessions`,
-              { method: 'GET' }
-            );
-            if (sessionResponse.ok) {
-              const sessions = await sessionResponse.json();
-              if (Array.isArray(sessions) && sessions.length > 0) {
-                return { ...boxer, has_active_training: true, training_session: sessions[0] };
-              }
-            }
-          } catch (err) {
-            // Non-fatal — badge simply won't show
-          }
-          return { ...boxer, has_active_training: false };
-        }));
+        // Render the roster immediately. The previous version awaited one
+        // training-session request per boxer before setting state — an N+1
+        // that held first paint behind dozens of round-trips (doubled again
+        // in dev by StrictMode). Badges now attach in the background.
+        setBoxers(boxersArray.map((boxer) => ({ ...boxer, has_active_training: false })));
+        hasLoadedRef.current = true;
 
-        setBoxers(boxersArray);
-      } else {
+        // Background badge enrichment: fetch each boxer's active training
+        // session without blocking render. A stale cycle's results are
+        // discarded so a slow response can't clobber newer roster data.
+        (async () => {
+          const enriched = await Promise.all(boxersArray.map(async (boxer) => {
+            try {
+              const sessionResponse = await authenticatedFetch(
+                `${API_BASE_URL}/boxers/${boxer.id}/training-sessions`,
+                { method: 'GET' }
+              );
+              if (sessionResponse.ok) {
+                const sessions = await sessionResponse.json();
+                if (Array.isArray(sessions) && sessions.length > 0) {
+                  return { ...boxer, has_active_training: true, training_session: sessions[0] };
+                }
+              }
+            } catch (err) {
+              // Non-fatal — badge simply won't show
+            }
+            return { ...boxer, has_active_training: false };
+          }));
+          if (loadGenRef.current === gen) {
+            setBoxers(enriched);
+          }
+        })();
+      } else if (!hasLoadedRef.current) {
+        // A failed background refresh must not blank a roster that is
+        // already on screen; only the initial load surfaces errors.
         setError(boxersData.error || 'Failed to load boxers');
       }
 
@@ -152,7 +177,9 @@ const BoxersList = ({ user, onLogout }) => {
       }
 
     } catch (error) {
-      if (!error.message.includes('Unauthorized')) {
+      // Same rule as above: only the initial load may replace the view
+      // with an error; a failed background refresh leaves the roster alone.
+      if (!hasLoadedRef.current && !String(error.message || '').includes('Unauthorized')) {
         setError('Network error: ' + error.message);
       }
     } finally {

@@ -3,7 +3,7 @@ import { fetchOpponents, getMatchQuality } from '../api/opponents';
 import { ErrorDisplay } from './ErrorDisplay';
 import { getUserErrorMessage } from '../utils/errorMessages';
 
-const OpponentList = ({ boxerId, boxer, onSelectOpponent, filters = {} }) => {
+const OpponentList = ({ boxerId, boxer, onSelectOpponent, filters = {}, selectedOpponentId = null }) => {
   const [opponents, setOpponents] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -151,12 +151,18 @@ const OpponentList = ({ boxerId, boxer, onSelectOpponent, filters = {} }) => {
           const scoreData = opportunity.score || {};
           const overallScore = scoreData.overall_score || 0;
           const quality = getMatchQualityColor(overallScore);
+          const isSelected = selectedOpponentId != null && boxerData.id === selectedOpponentId;
 
           return (
             <div
               key={boxerData.id || index}
-              className={`bg-gradient-to-br from-white/10 to-white/5 rounded-lg border ${getCardBorderClass(quality)} p-5 transition-all duration-150 hover:bg-white/15`}
+              className={`relative bg-gradient-to-br from-white/10 to-white/5 rounded-lg border p-5 transition-all duration-150 ${
+                isSelected
+                  ? 'border-victory-gold ring-2 ring-victory-gold/40 bg-white/15 shadow-[0_4px_20px_rgba(255,215,0,0.15)]'
+                  : `${getCardBorderClass(quality)} hover:bg-white/15`
+              }`}
               data-match-quality={overallScore}
+              data-selected={isSelected ? 'true' : undefined}
               title={opportunity.reasoning || ''}
             >
               {isBestMatch(opportunity) && (
@@ -217,13 +223,14 @@ const OpponentList = ({ boxerId, boxer, onSelectOpponent, filters = {} }) => {
                 <span className="px-2 py-1 bg-white/10 rounded text-white/70 font-semibold">Power: {Math.round((scoreData.win_rate_match || scoreData.power_score || 0) * 100)}%</span>
               </div>
 
-              {/* Select Button */}
+              {/* Select Button — arms the sticky confirm bar on the booking page */}
               <button
-                className={getButtonClass(quality)}
+                className={`${getButtonClass(quality)} ${isSelected ? 'ring-2 ring-victory-gold ring-offset-2 ring-offset-navy-dark' : ''}`}
                 onClick={() => onSelectOpponent(opportunity)}
-                aria-label={`Book fight against ${boxerData.name}`}
+                aria-label={`Select ${boxerData.name} as opponent`}
+                aria-pressed={isSelected}
               >
-                Book Fight
+                {isSelected ? '✓ Selected' : 'Select Opponent'}
               </button>
 
               {/* Reasoning Tooltip (visible on card) */}
