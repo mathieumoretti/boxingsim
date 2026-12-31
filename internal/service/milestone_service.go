@@ -96,8 +96,9 @@ func (s *MilestoneService) OnFightCompleted(ctx context.Context, boxerID domain.
 		return fmt.Errorf("fetch fight %d: %w", fightID, err)
 	}
 
-	// Draws produce no milestones and no decision row (the anchor guard is only
-	// meaningful for fights that can cross a milestone).
+	// Draws produce no milestones (the detector returns nothing for them); the
+	// decision row is still recorded so the one-row-per-fight anchor guard stays
+	// consistent with the goal/setback services.
 	draw := fight.WinnerID == nil
 	won := !draw && *fight.WinnerID == int(boxerID)
 	byKO := won && boolField(fight.Data, "is_knockout")
