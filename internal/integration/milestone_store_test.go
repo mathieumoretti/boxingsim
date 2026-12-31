@@ -17,11 +17,11 @@ import (
 // MAT-199: MilestoneStore persistence + the UNIQUE(boxer_id, kind) guard.
 
 type milestoneHarness struct {
-	t       *testing.T
-	ctx     context.Context
-	db      *sql.DB
-	boxers  *store.BoxerStore
-	mile    *store.MilestoneStore
+	t      *testing.T
+	ctx    context.Context
+	db     *sql.DB
+	boxers *store.BoxerStore
+	mile   *store.MilestoneStore
 }
 
 func newMilestoneHarness(t *testing.T) *milestoneHarness {
