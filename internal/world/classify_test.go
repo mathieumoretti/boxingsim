@@ -60,8 +60,15 @@ func TestClassify_Rivalry(t *testing.T) {
 	}
 }
 
+func TestClassify_CareerMilestone(t *testing.T) {
+	// Milestones are major by definition — no rule-table knob (MAT-199).
+	if got := Classify(ImportanceRules{}, EventCareerMilestone, nil); got != ImportanceMajor {
+		t.Errorf("career milestone: got %v, want %v", got, ImportanceMajor)
+	}
+}
+
 func TestEventTypeValid(t *testing.T) {
-	for _, e := range []EventType{EventFightResult, EventUpset, EventRankMovement, EventRetirement, EventGoalAchieved, EventRivalryFormed, EventRivalryEscalated, EventGoalSetbackComeback} {
+	for _, e := range []EventType{EventFightResult, EventUpset, EventRankMovement, EventRetirement, EventGoalAchieved, EventRivalryFormed, EventRivalryEscalated, EventGoalSetbackComeback, EventCareerMilestone} {
 		if !e.Valid() {
 			t.Errorf("%s must be valid", e)
 		}

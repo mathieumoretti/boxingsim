@@ -44,7 +44,7 @@ func TestAllSubsystems_ClosedSet(t *testing.T) {
 	all := AllSubsystems()
 	want := []Subsystem{
 		"persona_generation", "development", "goals", "decision_scoring", "matchmaking",
-		"condition", "retirement", "fight_execution", "setbacks",
+		"condition", "retirement", "fight_execution", "setbacks", "milestones",
 	}
 	if len(all) != len(want) {
 		t.Fatalf("expected %d subsystems, got %d: %v", len(want), len(all), all)
@@ -75,6 +75,24 @@ func TestConditionSubsystemIsInClosedSet(t *testing.T) {
 	}
 	if v, err := Version(SubsystemCondition); err != nil || v != "1.0.0" {
 		t.Fatalf("Version(condition) = %q, %v; want \"1.0.0\", nil", v, err)
+	}
+}
+
+func TestMilestonesSubsystemIsInClosedSet(t *testing.T) {
+	if !SubsystemMilestones.Valid() {
+		t.Fatal("SubsystemMilestones should be valid")
+	}
+	found := false
+	for _, s := range AllSubsystems() {
+		if s == SubsystemMilestones {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("AllSubsystems() must include milestones")
+	}
+	if v, err := Version(SubsystemMilestones); err != nil || v != "1.0.0" {
+		t.Fatalf("Version(milestones) = %q, %v; want \"1.0.0\", nil", v, err)
 	}
 }
 
