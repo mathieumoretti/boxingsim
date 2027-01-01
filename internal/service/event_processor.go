@@ -45,6 +45,7 @@ type EventProcessor struct {
 	retirementSvc  *RetirementService  // MAT-187: AI career termination (age/streak/goal/burnout)
 	setbackSvc     *SetbackService     // MAT-198: post-fight setback reactions + comeback gate
 	milestoneSvc   *MilestoneService   // MAT-199: post-fight career milestone detection
+	rivalrySvc     *RivalryService     // MAT-205: pair-level rivalry formation/escalation/decay
 }
 
 // SetFightStore injects the fight store used to cancel fights whose simulation
@@ -96,6 +97,12 @@ func (p *EventProcessor) SetSetbackService(s *SetbackService) {
 // worker has not wired it in, no career milestones are ever detected).
 func (p *EventProcessor) SetMilestoneService(s *MilestoneService) {
 	p.milestoneSvc = s
+}
+
+// SetRivalryService injects the MAT-205 rivalry service (optional: when a
+// worker has not wired it in, no rivalries ever form).
+func (p *EventProcessor) SetRivalryService(s *RivalryService) {
+	p.rivalrySvc = s
 }
 
 // NewEventProcessor creates a new EventProcessor instance.
@@ -426,6 +433,16 @@ func (p *EventProcessor) executeFight(ctx context.Context, event *model.Schedule
 			if err := p.setbackSvc.OnFightCompleted(ctx, domain.BoxerID(*f.Boxer2ID), fightID, event.EventTime); err != nil {
 				return fmt.Errorf("setback processing for boxer %d: %w", *f.Boxer2ID, err)
 			}
+		}
+	}
+
+	// MAT-205: evaluate the pair's rivalry rules after the per-boxer pipelines
+	// (records → goals → milestones → setbacks → rivalries). Pair-level: called
+	// ONCE per fight. Anchored to the event's game time; a failure propagates
+	// so the worker retries, and the decision-log guard makes the retry a no-op.
+	if p.rivalrySvc != nil {
+		if err := p.rivalrySvc.OnFightCompleted(ctx, fightID, event.EventTime); err != nil {
+			return fmt.Errorf("rivalry processing for fight %d: %w", fightID, err)
 		}
 	}
 
