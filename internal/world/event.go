@@ -21,6 +21,11 @@ const (
 	// EventGoalSetbackComeback is emitted when a bounded comeback goal fires
 	// (MAT-198). The taxonomy CHECK was widened in migration 00025.
 	EventGoalSetbackComeback EventType = "goal_setback_comeback"
+
+	// EventCareerMilestone is emitted when a boxer crosses a career milestone
+	// after a fight (MAT-199). The taxonomy CHECK was widened in migration
+	// 00028.
+	EventCareerMilestone EventType = "career_milestone"
 )
 
 // validEventTypes lists the closed set; anything else is rejected.
@@ -34,6 +39,8 @@ var validEventTypes = map[EventType]bool{
 	EventRivalryEscalated: true,
 
 	EventGoalSetbackComeback: true, // MAT-198 (migration 00025 widened the CHECK)
+
+	EventCareerMilestone: true, // MAT-199 (migration 00028 widened the CHECK)
 }
 
 // Valid reports whether t is one of the closed taxonomy members.

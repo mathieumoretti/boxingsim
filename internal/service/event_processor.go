@@ -44,6 +44,7 @@ type EventProcessor struct {
 	conditionSvc   *ConditionService   // MAT-186: autonomous AI train/rest/idle decisions
 	retirementSvc  *RetirementService  // MAT-187: AI career termination (age/streak/goal/burnout)
 	setbackSvc     *SetbackService     // MAT-198: post-fight setback reactions + comeback gate
+	milestoneSvc   *MilestoneService   // MAT-199: post-fight career milestone detection
 }
 
 // SetFightStore injects the fight store used to cancel fights whose simulation
@@ -89,6 +90,12 @@ func (p *EventProcessor) SetRetirementService(s *RetirementService) {
 // worker has not wired it in, no AI boxer ever reacts to setbacks or comes back).
 func (p *EventProcessor) SetSetbackService(s *SetbackService) {
 	p.setbackSvc = s
+}
+
+// SetMilestoneService injects the MAT-199 milestone service (optional: when a
+// worker has not wired it in, no career milestones are ever detected).
+func (p *EventProcessor) SetMilestoneService(s *MilestoneService) {
+	p.milestoneSvc = s
 }
 
 // NewEventProcessor creates a new EventProcessor instance.
@@ -387,6 +394,21 @@ func (p *EventProcessor) executeFight(ctx context.Context, event *model.Schedule
 			}
 			if err := p.goalSvc.OnFightCompleted(ctx, domain.BoxerID(*f.Boxer2ID), fightID, event.EventTime); err != nil {
 				return fmt.Errorf("goal processing for boxer %d: %w", *f.Boxer2ID, err)
+			}
+		}
+	}
+
+	// MAT-199: detect career milestones for both participants after goal
+	// evaluation (order matters per spec: records → goals → milestones →
+	// setbacks). Anchored to the event's game time; a failure propagates so the
+	// worker retries, and the decision-log guard makes the retry a no-op.
+	if p.milestoneSvc != nil {
+		if f, ferr := p.fightService.GetByID(fightID); ferr == nil && f != nil && f.Boxer1ID != nil && f.Boxer2ID != nil {
+			if err := p.milestoneSvc.OnFightCompleted(ctx, domain.BoxerID(*f.Boxer1ID), fightID, event.EventTime); err != nil {
+				return fmt.Errorf("milestone processing for boxer %d: %w", *f.Boxer1ID, err)
+			}
+			if err := p.milestoneSvc.OnFightCompleted(ctx, domain.BoxerID(*f.Boxer2ID), fightID, event.EventTime); err != nil {
+				return fmt.Errorf("milestone processing for boxer %d: %w", *f.Boxer2ID, err)
 			}
 		}
 	}

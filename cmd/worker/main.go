@@ -259,6 +259,15 @@ func main() {
 	setbackService.SetWorldEvents(worldEventStore)   // MAT-181
 	setbackService.SetNewsEmitter(newsEmitter)       // MAT-192
 
+	// MAT-199: Initialize the milestone service for post-fight career milestone
+	// detection (first win/KO, streaks, loss to higher-ranked).
+	milestoneService := service.NewMilestoneService(
+		db.DB, boxerStore, store.NewPersonaStore(db.DB), fightStore,
+		store.NewMilestoneStore(db.DB), *lg)
+	eventProcessor.SetMilestoneService(milestoneService) // MAT-199
+	milestoneService.SetWorldEvents(worldEventStore)     // MAT-181
+	milestoneService.SetNewsEmitter(newsEmitter)         // MAT-192
+
 	// MAT-143: Initialize cleanup service for old failed events
 	cleanupService := service.NewEventCleanupService(eventStore, fightStore, cfg.Events.Cleanup, lg)
 
