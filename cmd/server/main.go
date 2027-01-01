@@ -233,6 +233,8 @@ func main() {
 
 	// Career timeline endpoint (MAT-188) - must be before /boxers/{id} catch-all
 	protectedRouter.HandleFunc("/boxers/{id}/career", careerHandler.GetCareer).Methods("GET")
+	// MAT-206 alias — same handler, ticket-named URL
+	protectedRouter.HandleFunc("/boxers/{id}/timeline", careerHandler.GetCareer).Methods("GET")
 
 	// Now the catch-all boxer ID routes
 	protectedRouter.HandleFunc("/boxers/{id}", boxerHandler.GetBoxer).Methods("GET")

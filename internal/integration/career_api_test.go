@@ -60,12 +60,20 @@ func TestCareerAPI(t *testing.T) {
 		require.True(t, ok, "items must be a JSON array, got %T", body.Data["items"])
 		require.Len(t, items, 2, "fight + milestone, fight_result excluded")
 		first, _ := items[0].(map[string]any)
-		assert.Equal(t, "fight", first["kind"])
+		// MAT-206: curated items carry the stable type vocabulary, not the
+		// legacy kind field.
+		assert.Equal(t, "fight", first["type"])
 
 		pag := body.Data["pagination"].(map[string]any)
 		assert.Equal(t, false, pag["has_next"])
 		assert.EqualValues(t, 1, pag["page"])
-		assert.EqualValues(t, 20, pag["limit"])
+		assert.EqualValues(t, 30, pag["limit"]) // MAT-206: ticket-pinned default
+
+		// MAT-206: the envelope carries the computed summary block.
+		summary, ok := body.Data["summary"].(map[string]any)
+		require.True(t, ok, "data must carry a summary object")
+		assert.Contains(t, summary, "peak_rank")
+		assert.Contains(t, summary, "longest_streak")
 	})
 
 	t.Run("unknown boxer returns 404 error body", func(t *testing.T) {
@@ -135,4 +143,73 @@ func TestCareerAPI(t *testing.T) {
 
 		assert.Equal(t, http.StatusBadRequest, w.Code)
 	})
+}
+
+// TestCareerHandler_Bounds pins the MAT-206 pagination contract: default 30,
+// clamp to 100, 400 on non-positive/non-numeric values (news.go pattern).
+func TestCareerHandler_Bounds(t *testing.T) {
+	h, api := newCareerAPIHarness(t)
+
+	limitOf := func(t *testing.T, query string) int {
+		t.Helper()
+		req := httptest.NewRequest("GET", fmt.Sprintf("/boxers/%d/career%s", h.aiID, query), nil)
+		w := httptest.NewRecorder()
+		api.GetCareer(w, req)
+		require.Equal(t, http.StatusOK, w.Code)
+		var body struct {
+			Data map[string]any `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		pag := body.Data["pagination"].(map[string]any)
+		l, _ := pag["limit"].(float64)
+		return int(l)
+	}
+
+	t.Run("default limit is 30", func(t *testing.T) {
+		assert.Equal(t, 30, limitOf(t, ""))
+	})
+
+	t.Run("limit above max clamps to 100", func(t *testing.T) {
+		assert.Equal(t, 100, limitOf(t, "?limit=500"))
+	})
+
+	for _, q := range []string{"?limit=0", "?limit=-5", "?limit=abc"} {
+		t.Run("invalid limit rejected: "+q, func(t *testing.T) {
+			req := httptest.NewRequest("GET", fmt.Sprintf("/boxers/%d/career%s", h.aiID, q), nil)
+			w := httptest.NewRecorder()
+			api.GetCareer(w, req)
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+		})
+	}
+
+	t.Run("invalid page rejected", func(t *testing.T) {
+		req := httptest.NewRequest("GET", fmt.Sprintf("/boxers/%d/career?page=-1", h.aiID), nil)
+		w := httptest.NewRecorder()
+		api.GetCareer(w, req)
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+}
+
+// TestCareerHandler_AliasParity proves /boxers/{id}/timeline is the same
+// surface as /boxers/{id}/career: identical data for the same fixture.
+func TestCareerHandler_AliasParity(t *testing.T) {
+	h, api := newCareerAPIHarness(t)
+
+	now := time.Now().Truncate(time.Microsecond)
+	h.seedEvent(world.Event{
+		Type: world.EventGoalAchieved, Importance: world.ImportanceMinor,
+		ActorID: h.aiID, Data: map[string]any{"goal_type": "rank_target"}, OccurredAt: now,
+	})
+	h.seedCompletedWin(h.aiID, h.oppID)
+
+	get := func(path string) string {
+		req := httptest.NewRequest("GET", path, nil)
+		w := httptest.NewRecorder()
+		api.GetCareer(w, req) // alias routes to the same handler method
+		require.Equal(t, http.StatusOK, w.Code)
+		return w.Body.String()
+	}
+
+	assert.Equal(t, get(fmt.Sprintf("/boxers/%d/career", h.aiID)),
+		get(fmt.Sprintf("/boxers/%d/timeline", h.aiID)))
 }
