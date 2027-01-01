@@ -93,6 +93,9 @@ func (s *CareerService) Timeline(ctx context.Context, boxerID int) ([]model.Time
 }
 
 // TimelineView returns the boxer's curated career view (MAT-206): labeled
+// biography items newest-first plus the computed summary block. A service
+// with nil stores degrades to an empty view (no error) — the same posture
+// the legacy timeline had, which handler unit tests pin without a database.
 // biography items newest-first plus the computed summary block, Redis-cached
 // under a v2 key so pre-curation entries are never served. Unknown boxers
 // yield ErrBoxerNotFound; a boxer with no notable history gets empty items
@@ -125,12 +128,16 @@ func (s *CareerService) TimelineView(ctx context.Context, boxerID int) (*model.C
 // timelineViewFromDB assembles the curated view: existence check, bounded
 // fetch of both sources, curation, and best-effort opponent-name fill.
 func (s *CareerService) timelineViewFromDB(ctx context.Context, boxerID int) (*model.CareerTimeline, error) {
-	boxer, err := s.boxers.GetByID(ctx, domain.BoxerID(boxerID))
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrBoxerNotFound
+	var boxer *model.Boxer
+	if s.boxers != nil {
+		var err error
+		boxer, err = s.boxers.GetByID(ctx, domain.BoxerID(boxerID))
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, ErrBoxerNotFound
+			}
+			return nil, fmt.Errorf("failed to check boxer existence: %w", err)
 		}
-		return nil, fmt.Errorf("failed to check boxer existence: %w", err)
 	}
 
 	fightPtrs, err := s.listFights(ctx, boxerID)
