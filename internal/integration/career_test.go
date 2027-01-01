@@ -124,7 +124,7 @@ func TestCareer(t *testing.T) {
 		now := time.Now().Truncate(time.Microsecond)
 		h.seedEvent(world.Event{
 			Type: world.EventGoalAchieved, Importance: world.ImportanceMinor,
-			ActorID: h.aiID, Data: map[string]any{"goal": "title"}, OccurredAt: now,
+			ActorID: h.aiID, Data: map[string]any{"goal_type": "title"}, OccurredAt: now,
 		})
 		fightID := h.seedCompletedWin(h.aiID, h.oppID)
 		// fight_result for the same fight must be excluded from the timeline.
@@ -133,36 +133,58 @@ func TestCareer(t *testing.T) {
 			ActorID: h.aiID, FightID: fightID, OccurredAt: time.Now().Truncate(time.Microsecond),
 		})
 
-		items, err := h.svc.Timeline(h.ctx, h.aiID)
+		view, err := h.svc.TimelineView(h.ctx, h.aiID)
 		require.NoError(t, err)
-		require.Len(t, items, 2)
+		require.Len(t, view.Items, 2)
 
 		// Newer completed fight sorts first; fight_result absent.
-		assert.Equal(t, "fight", items[0].Kind)
-		require.NotNil(t, items[0].FightID)
-		assert.Equal(t, fightID, *items[0].FightID)
-		require.NotNil(t, items[0].Opponent)
-		assert.Equal(t, h.oppID, items[0].Opponent.ID)
-		assert.Equal(t, "CareerOpp", items[0].Opponent.Name)
-		require.NotNil(t, items[0].Result)
-		assert.Equal(t, "win", *items[0].Result)
+		assert.Equal(t, "fight", view.Items[0].Type)
+		require.NotNil(t, view.Items[0].FightID)
+		assert.Equal(t, fightID, *view.Items[0].FightID)
+		require.NotNil(t, view.Items[0].Opponent)
+		assert.Equal(t, h.oppID, view.Items[0].Opponent.ID)
+		assert.Equal(t, "CareerOpp", view.Items[0].Opponent.Name)
+		assert.Contains(t, view.Items[0].Label, "vs CareerOpp")
 
-		assert.Equal(t, "milestone", items[1].Kind)
-		require.NotNil(t, items[1].Type)
-		assert.Equal(t, "goal_achieved", *items[1].Type)
+		assert.Equal(t, "goal", view.Items[1].Type)
+		assert.Equal(t, "Achieved goal (title)", view.Items[1].Label)
 	})
 
 	t.Run("player boxer with nothing returns empty", func(t *testing.T) {
-		items, err := h.svc.Timeline(h.ctx, h.bareID)
+		view, err := h.svc.TimelineView(h.ctx, h.bareID)
 		require.NoError(t, err)
-		assert.NotNil(t, items)
-		assert.Empty(t, items)
+		assert.NotNil(t, view.Items)
+		assert.Empty(t, view.Items)
 	})
 
 	t.Run("unknown id returns ErrBoxerNotFound", func(t *testing.T) {
-		_, err := h.svc.Timeline(h.ctx, 999999)
+		_, err := h.svc.TimelineView(h.ctx, 999999)
 		require.Error(t, err)
 		assert.ErrorIs(t, err, service.ErrBoxerNotFound)
+	})
+
+	t.Run("rivalry events appear on both sides of the pair", func(t *testing.T) {
+		// Rivalry emitters store actor=lo / target=hi (MAT-205). The timeline
+		// fetch must deliver rivalry rows to BOTH members, not just the actor.
+		// Use a fresh pair so no earlier subtest's events pollute the counts.
+		now := time.Now().Truncate(time.Microsecond)
+		lo := h.newBoxer("RivLo")
+		hi := h.newBoxer("RivHi")
+		if lo > hi {
+			lo, hi = hi, lo
+		}
+		h.seedEvent(world.Event{
+			Type: world.EventRivalryFormed, Importance: world.ImportanceMajor,
+			ActorID: lo, TargetID: hi, OccurredAt: now,
+		})
+
+		for _, id := range []int{lo, hi} {
+			view, err := h.svc.TimelineView(h.ctx, id)
+			require.NoError(t, err)
+			require.Len(t, view.Items, 1, "boxer %d must see the rivalry event", id)
+			assert.Equal(t, "rivalry", view.Items[0].Type)
+			assert.Contains(t, view.Items[0].Label, "became a rival")
+		}
 	})
 
 	t.Run("roster contains AI boxer and excludes players", func(t *testing.T) {
@@ -217,4 +239,71 @@ func TestCareer(t *testing.T) {
 		_, err := h.svc.AIBoxers(h.ctx, service.AIBoxerFilter{Stage: domain.CareerStage("not_a_stage")})
 		require.Error(t, err)
 	})
+}
+
+func TestCareerTimelineService(t *testing.T) {
+	h := newCareerE2EHarness(t)
+
+	// Seed a career window: goal event (older), completed win (newer, via
+	// seedCompletedWin → NOW), a rank_movement carrying post_rank 5, and a
+	// fight_result that must never surface as an item.
+	now := time.Now().Truncate(time.Microsecond)
+	h.seedEvent(world.Event{
+		Type: world.EventGoalAchieved, Importance: world.ImportanceMinor,
+		ActorID: h.aiID, Data: map[string]any{"goal_type": "rank_target"}, OccurredAt: now.Add(-time.Hour),
+	})
+	fightID := h.seedCompletedWin(h.aiID, h.oppID)
+	h.seedEvent(world.Event{
+		Type: world.EventRankMovement, Importance: world.ImportanceMinor,
+		ActorID: h.aiID, FightID: fightID, Data: map[string]any{"pre_rank": 9.0, "post_rank": 5.0},
+		OccurredAt: now.Add(-30 * time.Minute),
+	})
+	h.seedEvent(world.Event{
+		Type: world.EventFightResult, Importance: world.ImportanceMinor,
+		ActorID: h.aiID, FightID: fightID, OccurredAt: now,
+	})
+
+	view, err := h.svc.TimelineView(h.ctx, h.aiID)
+	require.NoError(t, err)
+	require.NotNil(t, view)
+
+	// Items: the completed fight + the goal event; fight_result excluded.
+	var types []string
+	for _, it := range view.Items {
+		types = append(types, it.Type)
+	}
+	assert.Contains(t, types, "fight")
+	assert.Contains(t, types, "goal")
+	assert.NotContains(t, types, "fight_result")
+	assert.Len(t, view.Items, 2)
+
+	// Newest first: the fight (NOW) precedes the goal event (NOW-1h).
+	assert.Equal(t, "fight", view.Items[0].Type)
+
+	// Summary computed from the same window.
+	assert.Equal(t, 5, view.Summary.PeakRank)
+	assert.GreaterOrEqual(t, view.Summary.LongestStreak, 1)
+	require.NotNil(t, view.Summary.CareerSpan)
+	assert.False(t, view.Summary.Retired)
+}
+
+func TestCareerTimeline_EmptyBoxer(t *testing.T) {
+	h := newCareerE2EHarness(t)
+
+	// bareID has no fights and no events: empty timeline, 200-shaped result.
+	view, err := h.svc.TimelineView(h.ctx, h.bareID)
+	require.NoError(t, err)
+	require.NotNil(t, view)
+	assert.Empty(t, view.Items)
+	assert.Nil(t, view.Summary.CareerSpan)
+	assert.Nil(t, view.Summary.BestWin)
+	assert.Equal(t, 0, view.Summary.PeakRank)
+	assert.False(t, view.Summary.Retired)
+}
+
+func TestCareerTimeline_UnknownBoxer(t *testing.T) {
+	h := newCareerE2EHarness(t)
+
+	_, err := h.svc.TimelineView(h.ctx, 999999)
+	assert.ErrorIs(t, err, service.ErrBoxerNotFound)
 }

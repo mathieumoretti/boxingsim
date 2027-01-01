@@ -68,8 +68,8 @@ func TestCareerHandler(t *testing.T) {
 
 		careerTestHandler().GetCareer(w, req)
 
-		// domain.Pagination caps limits above MaxLimit (100) instead of
-		// erroring — same behavior as every other paginated endpoint.
+		// MAT-206: limits above the max (100) are capped instead of erroring —
+		// same behavior as every other paginated endpoint.
 		assertCareerEnvelope(t, w, 100)
 	})
 
@@ -79,7 +79,8 @@ func TestCareerHandler(t *testing.T) {
 
 		careerTestHandler().GetCareer(w, req)
 
-		assertCareerEnvelope(t, w, 20)
+		// MAT-206: ticket-pinned default limit (30), not domain.DefaultLimit.
+		assertCareerEnvelope(t, w, 30)
 	})
 
 	t.Run("ListAIRejectsMissingScope", func(t *testing.T) {

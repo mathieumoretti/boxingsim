@@ -79,7 +79,9 @@ func (s *WorldEventStore) Insert(ctx context.Context, e world.Event) (int64, err
 }
 
 // WorldEventFilter narrows the feed query; zero values are ignored.
-// BoxerID matches the event's actor or target.
+// BoxerID matches COALESCE(actor_boxer_id, target_boxer_id) — i.e. the actor
+// when set, else the target. It does NOT match rows where the boxer is only
+// the target of an event with a non-null actor (MAT-206 review note).
 type WorldEventFilter struct {
 	BoxerID       int
 	Type          world.EventType
@@ -118,6 +120,59 @@ func (s *WorldEventStore) List(ctx context.Context, f WorldEventFilter, limit, o
 	args = append(args, limit, offset)
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]WorldEvent, 0)
+	for rows.Next() {
+		var e WorldEvent
+		var (
+			actorID, targetID, fightID sql.NullInt64
+			data                       []byte
+		)
+		if err := rows.Scan(&e.ID, &e.Type, &e.Importance, &actorID, &targetID, &fightID, &data, &e.OccurredAt); err != nil {
+			return nil, err
+		}
+		if actorID.Valid {
+			e.ActorID = int(actorID.Int64)
+		}
+		if targetID.Valid {
+			e.TargetID = int(targetID.Int64)
+		}
+		if fightID.Valid {
+			e.FightID = int(fightID.Int64)
+		}
+		e.Data = map[string]any{}
+		if len(data) > 0 {
+			if err := json.Unmarshal(data, &e.Data); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListForBoxerInvolving returns the newest world events where boxerID is the
+// actor OR the target (MAT-206). The generic filter's COALESCE predicate only
+// matches the actor when set, which hides rows like rivalries (actor=lo,
+// target=hi) from the non-actor member; this OR predicate covers both sides.
+// The query rides idx_we_actor_time / idx_we_target_time (migration 00030).
+func (s *WorldEventStore) ListForBoxerInvolving(ctx context.Context, boxerID int, limit int) ([]WorldEvent, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	query := `SELECT id, type, importance, actor_boxer_id, target_boxer_id, fight_id, data, occurred_at
+		FROM world_events
+		WHERE actor_boxer_id = $1 OR target_boxer_id = $1
+		ORDER BY occurred_at DESC, id DESC LIMIT $2`
+
+	rows, err := s.db.QueryContext(ctx, query, boxerID, limit)
 	if err != nil {
 		return nil, err
 	}

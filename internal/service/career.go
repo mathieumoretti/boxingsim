@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strconv"
 	"time"
 
@@ -16,7 +15,6 @@ import (
 	"github.com/mormm/boxing/internal/model"
 	"github.com/mormm/boxing/internal/platform/logger"
 	"github.com/mormm/boxing/internal/store"
-	"github.com/mormm/boxing/internal/world"
 )
 
 const (
@@ -65,37 +63,45 @@ func NewCareerService(
 	}
 }
 
-// Timeline returns the boxer's career timeline: completed fights and milestone
-// world events, newest first, merged into one ordered list.
-func (s *CareerService) Timeline(ctx context.Context, boxerID int) ([]model.TimelineItem, error) {
+// TimelineView returns the boxer's curated career view (MAT-206): labeled
+// biography items newest-first plus the computed summary block, Redis-cached
+// under a v2 key so pre-curation entries are never served. Unknown boxers
+// yield ErrBoxerNotFound; a boxer with no notable history gets empty items
+// and a zeroed summary (never an error). A service with nil stores degrades
+// to an empty view (no error) — the posture handler unit tests pin without a
+// database.
+func (s *CareerService) TimelineView(ctx context.Context, boxerID int) (*model.CareerTimeline, error) {
 	if s.redis == nil {
-		return s.timelineFromDB(ctx, boxerID)
+		return s.timelineViewFromDB(ctx, boxerID)
 	}
 
-	key := "career:timeline:" + strconv.Itoa(boxerID)
+	key := "career:timeline:v2:" + strconv.Itoa(boxerID)
 	if data, err := s.redis.Get(ctx, key).Bytes(); err == nil {
-		var items []model.TimelineItem
-		if json.Unmarshal(data, &items) == nil {
-			return items, nil
+		var view model.CareerTimeline
+		if json.Unmarshal(data, &view) == nil {
+			return &view, nil
 		}
 	}
 
-	items, err := s.timelineFromDB(ctx, boxerID)
+	view, err := s.timelineViewFromDB(ctx, boxerID)
 	if err != nil {
 		return nil, err // do not cache failures
 	}
-	if data, merr := json.Marshal(items); merr == nil {
+	if data, merr := json.Marshal(view); merr == nil {
 		if serr := s.redis.Set(ctx, key, data, careerCacheTTL).Err(); serr != nil {
 			s.warn("Failed to cache career timeline", "boxerID", boxerID, "error", serr)
 		}
 	}
-	return items, nil
+	return view, nil
 }
 
-// timelineFromDB assembles the timeline from the fight and world-event stores.
-func (s *CareerService) timelineFromDB(ctx context.Context, boxerID int) ([]model.TimelineItem, error) {
+// timelineViewFromDB assembles the curated view: existence check, bounded
+// fetch of both sources, curation, and best-effort opponent-name fill.
+func (s *CareerService) timelineViewFromDB(ctx context.Context, boxerID int) (*model.CareerTimeline, error) {
+	var boxer *model.Boxer
 	if s.boxers != nil {
-		_, err := s.boxers.GetByID(ctx, domain.BoxerID(boxerID))
+		var err error
+		boxer, err = s.boxers.GetByID(ctx, domain.BoxerID(boxerID))
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, ErrBoxerNotFound
@@ -120,34 +126,45 @@ func (s *CareerService) timelineFromDB(ctx context.Context, boxerID int) ([]mode
 		return nil, err
 	}
 
-	items := buildTimeline(boxerID, fights, events)
-
-	// Fill opponent names (best-effort: keep the id even if the name is unknown).
-	oppIDs := make(map[int]bool)
-	for _, it := range items {
-		if it.Opponent != nil {
-			oppIDs[it.Opponent.ID] = true
+	// Collect candidate opponent ids from the raw sources so curation runs
+	// exactly once with names already resolved (MAT-206 review). Unknown ids
+	// keep their "#id" labels and empty Opponent.Name (best-effort posture).
+	names := map[int]string{}
+	if s.boxers != nil {
+		oppIDs := make(map[int]bool)
+		for _, f := range fights {
+			if f.Boxer1ID != boxerID {
+				oppIDs[f.Boxer1ID] = true
+			}
+			if f.Boxer2ID != boxerID {
+				oppIDs[f.Boxer2ID] = true
+			}
 		}
-	}
-	if len(oppIDs) > 0 && s.boxers != nil {
-		ids := make([]int, 0, len(oppIDs))
-		for id := range oppIDs {
-			ids = append(ids, id)
+		for _, e := range events {
+			if e.ActorID != 0 && e.ActorID != boxerID {
+				oppIDs[e.ActorID] = true
+			}
+			if e.TargetID != 0 && e.TargetID != boxerID {
+				oppIDs[e.TargetID] = true
+			}
 		}
-		names, nerr := s.boxers.GetNames(ctx, ids)
-		if nerr != nil {
-			return nil, fmt.Errorf("failed to load opponent names: %w", nerr)
-		}
-		for i := range items {
-			if items[i].Opponent != nil {
-				if name, ok := names[items[i].Opponent.ID]; ok {
-					items[i].Opponent.Name = name
-				}
+		if len(oppIDs) > 0 {
+			ids := make([]int, 0, len(oppIDs))
+			for id := range oppIDs {
+				ids = append(ids, id)
+			}
+			if fetched, nerr := s.boxers.GetNames(ctx, ids); nerr == nil {
+				names = fetched
+			} else {
+				s.warn("Failed to load opponent names for career timeline", "boxerID", boxerID, "error", nerr)
 			}
 		}
 	}
 
-	return items, nil
+	items := curateTimeline(boxerID, fights, events, names)
+	summary := curateSummary(boxer, items, fights, events, names)
+
+	return &model.CareerTimeline{Items: items, Summary: summary}, nil
 }
 
 // listFights returns the boxer's most recent fights, or an empty slice when the
@@ -159,13 +176,16 @@ func (s *CareerService) listFights(ctx context.Context, boxerID int) ([]*model.F
 	return s.fights.GetByBoxer(ctx, domain.BoxerID(boxerID), careerFetchLimit)
 }
 
-// listEvents returns the boxer's most recent milestone world events, or an empty
-// slice when the event store is not configured.
+// listEvents returns the boxer's most recent world events where they are
+// actor OR target (MAT-206 review fix), or an empty slice when the event
+// store is not configured. The generic WorldEventFilter matches only
+// COALESCE(actor, target), which would hide e.g. rivalry rows (actor=lo,
+// target=hi) from the higher-id member; ListForBoxerInvolving covers both.
 func (s *CareerService) listEvents(ctx context.Context, boxerID int) ([]store.WorldEvent, error) {
 	if s.events == nil {
 		return nil, nil
 	}
-	return s.events.List(ctx, store.WorldEventFilter{BoxerID: boxerID}, careerFetchLimit, 0)
+	return s.events.ListForBoxerInvolving(ctx, boxerID, careerFetchLimit)
 }
 
 // AIBoxers returns the AI roster (boxers with a persona), optionally filtered by
@@ -262,97 +282,6 @@ func (s *CareerService) aiRosterFromDB(ctx context.Context, f AIBoxerFilter) ([]
 	}
 
 	return out, nil
-}
-
-// buildTimeline merges completed fights and milestone events into one list,
-// newest first. Ties break with fights before milestones, then ids descending
-// within a kind. The result is never nil.
-func buildTimeline(myID int, fights []model.Fight, events []store.WorldEvent) []model.TimelineItem {
-	items := make([]model.TimelineItem, 0, len(fights)+len(events))
-
-	for _, f := range fights {
-		if f.Status != model.FightStatusCompleted {
-			continue
-		}
-		occurred := time.Time{}
-		if f.EndTime != nil {
-			occurred = *f.EndTime
-		} else if f.ScheduledTime != nil {
-			occurred = *f.ScheduledTime
-		}
-
-		oppID := f.Boxer2ID
-		if oppID == myID {
-			oppID = f.Boxer1ID
-		}
-
-		var result *string
-		switch {
-		case f.WinnerID == nil:
-			r := "draw"
-			result = &r
-		case *f.WinnerID == myID:
-			r := "win"
-			result = &r
-		default:
-			r := "loss"
-			result = &r
-		}
-
-		id := f.ID
-		items = append(items, model.TimelineItem{
-			Kind:       "fight",
-			OccurredAt: occurred,
-			FightID:    &id,
-			Opponent:   &model.TimelineOpponent{ID: oppID},
-			Result:     result,
-		})
-	}
-
-	for _, e := range events {
-		if e.Type == world.EventFightResult {
-			continue
-		}
-		id := e.ID
-		etype := string(e.Type)
-		imp := int(e.Importance)
-		data := e.Data
-		if data == nil {
-			data = map[string]any{}
-		}
-		items = append(items, model.TimelineItem{
-			Kind:       "milestone",
-			OccurredAt: e.OccurredAt,
-			EventID:    &id,
-			Type:       &etype,
-			Importance: &imp,
-			Data:       data,
-		})
-	}
-
-	sort.SliceStable(items, func(i, j int) bool {
-		a, b := items[i], items[j]
-		if !a.OccurredAt.Equal(b.OccurredAt) {
-			return a.OccurredAt.After(b.OccurredAt)
-		}
-		ra, rb := kindRank(a.Kind), kindRank(b.Kind)
-		if ra != rb {
-			return ra < rb // "fight" (0) before "milestone" (1)
-		}
-		if a.Kind == "fight" {
-			return *a.FightID > *b.FightID
-		}
-		return *a.EventID > *b.EventID
-	})
-
-	return items
-}
-
-func kindRank(kind string) int {
-	if kind == "fight" {
-		return 0
-	}
-	return 1
 }
 
 // ageAtTime returns the boxer's age at gameNow, falling back to the recorded
