@@ -10,8 +10,10 @@ import (
 )
 
 func TestCareerJSONShapes(t *testing.T) {
-	item := CuratedItem{OccurredAt: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
-		Type: "fight", Label: "Won by decision vs X", Importance: 2}
+	item := CuratedItem{
+		OccurredAt: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
+		Type:       "fight", Label: "Won by decision vs X", Importance: 2,
+	}
 	b, err := json.Marshal(item)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"occurred_at":"2027-01-01T00:00:00Z","type":"fight","label":"Won by decision vs X","importance":2}`, string(b))
