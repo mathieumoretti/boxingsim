@@ -20,6 +20,20 @@ describe('RivalrySection', () => {
     expect(container.innerHTML).toBe('');
   });
 
+  it('exposes the section as a labelled landmark (a11y)', () => {
+    renderWithProviders(<RivalrySection boxer={{ ...aiBoxer, rivals: [] }} />);
+    expect(screen.getByRole('region', { name: 'Known rivals' })).toBeTruthy();
+  });
+
+  it('keeps rival links keyboard-reachable with a focus-visible ring', () => {
+    renderWithProviders(
+      <RivalrySection boxer={{ ...aiBoxer, rivals: [{ boxer_id: 42, name: 'Viktor Kane', intensity: 3, since: '2026-06-01T00:00:00Z' }] }} />
+    );
+    const link = screen.getByRole('link', { name: /Viktor Kane/i });
+    expect(link.tabIndex).toBeGreaterThanOrEqual(0);
+    expect(link.className).toContain('focus-visible:outline');
+  });
+
   it('renders rival names as profile links with intensity flames', () => {
     const boxer = {
       ...aiBoxer,

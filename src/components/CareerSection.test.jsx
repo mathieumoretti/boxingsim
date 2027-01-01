@@ -45,6 +45,17 @@ describe('goalSentence', () => {
 });
 
 describe('CareerSection', () => {
+  it('exposes the section as a labelled landmark (a11y)', () => {
+    renderWithProviders(<CareerSection boxer={aiBoxer} />);
+    const region = screen.getByRole('region', { name: 'Career direction' });
+    expect(region.getAttribute('aria-label')).toBe('Career direction');
+  });
+
+  it('exposes the section as a labelled landmark (a11y)', () => {
+    renderWithProviders(<CareerSection boxer={aiBoxer} />);
+    expect(screen.getByRole('region', { name: 'Career direction' })).toBeTruthy();
+  });
+
   it('renders the highest-priority goal for an AI boxer', () => {
     renderWithProviders(<CareerSection boxer={aiBoxer} />);
     expect(screen.getByText('Reach rank #5')).toBeTruthy();

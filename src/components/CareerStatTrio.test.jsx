@@ -16,6 +16,18 @@ const fullSummary = {
 };
 
 describe('CareerStatTrio', () => {
+  it('exposes the block as a labelled landmark (a11y)', () => {
+    renderWithProviders(<CareerStatTrio summary={fullSummary} />);
+    expect(screen.getByRole('region', { name: 'Career highlights' })).toBeTruthy();
+  });
+
+  it('keeps the best-win link keyboard-reachable with a focus-visible ring', () => {
+    renderWithProviders(<CareerStatTrio summary={fullSummary} />);
+    const link = screen.getByRole('link', { name: /Viktor Kane/i });
+    expect(link.tabIndex).toBeGreaterThanOrEqual(0);
+    expect(link.className).toContain('focus-visible:outline');
+  });
+
   it('renders populated peak rank, streak, and best win with a fight link', () => {
     renderWithProviders(<CareerStatTrio summary={fullSummary} />);
 

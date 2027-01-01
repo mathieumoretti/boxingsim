@@ -87,6 +87,34 @@ describe('CareerTimeline', () => {
     expect(link.getAttribute('href')).toBe('/fight/92');
   });
 
+  it('exposes the section as a labelled landmark in every state (a11y)', async () => {
+    fetchCareerTimeline.mockResolvedValue(pageResponse([item({ label: 'An event' })]));
+    const { unmount } = renderWithProviders(<CareerTimeline boxerId={7} />);
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Career timeline' })).toBeTruthy());
+
+    // Skeleton (loading) state keeps the landmark queryable too.
+    unmount();
+    fetchCareerTimeline.mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<CareerTimeline boxerId={7} />);
+    expect(screen.getByRole('region', { name: 'Career timeline' })).toBeTruthy();
+  });
+
+  it('keeps the load-more button and fight link keyboard-reachable', async () => {
+    fetchCareerTimeline
+      .mockResolvedValueOnce(pageResponse([item({ label: 'First event', fight_id: 5 })], true, 1))
+      .mockResolvedValueOnce(pageResponse([item({ label: 'Second event' })], false, 2));
+
+    renderWithProviders(<CareerTimeline boxerId={7} />);
+
+    const link = await screen.findByRole('link', { name: /view fight/i });
+    expect(link.tabIndex).toBeGreaterThanOrEqual(0);
+    expect(link.className).toContain('focus-visible:outline');
+
+    const button = await screen.findByRole('button', { name: /load more/i });
+    expect(button.tabIndex).toBeGreaterThanOrEqual(0);
+    expect(button.className).toContain('focus-visible:outline');
+  });
+
   it('shows the empty state when there are no items', async () => {
     fetchCareerTimeline.mockResolvedValue(pageResponse([]));
 

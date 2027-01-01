@@ -38,7 +38,7 @@ const CareerStatTrio = ({ summary }) => {
   if (!peakRank && !bestWin && !streak) return null;
 
   return (
-    <div aria-label="Career highlights" className="flex flex-col sm:flex-row gap-3 mb-6">
+    <section aria-label="Career highlights" className="flex flex-col sm:flex-row gap-3 mb-6">
       <Cell value={peakRank > 0 ? `#${peakRank}` : '—'} label="Peak Rank" />
       <Cell value={streak > 0 ? String(streak) : '—'} label="Best Streak" />
       {bestWin ? (
@@ -56,7 +56,7 @@ const CareerStatTrio = ({ summary }) => {
       ) : (
         <Cell value="No scalp yet" label="Top Scalp" />
       )}
-    </div>
+    </section>
   );
 };
 

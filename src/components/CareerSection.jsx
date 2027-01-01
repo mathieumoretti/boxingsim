@@ -68,7 +68,7 @@ const CareerSection = ({ boxer }) => {
   if (!retired && !sentence && !descriptor) return null;
 
   return (
-    <div aria-label="Career direction" className="mb-6">
+    <section aria-label="Career direction" className="mb-6">
       {/* Goal / retirement line */}
       {retired ? (
         <div className="flex items-center gap-3 bg-navy-overlay border border-white/10 rounded-lg px-4 py-3">
@@ -105,7 +105,7 @@ const CareerSection = ({ boxer }) => {
           )}
         </div>
       )}
-    </div>
+    </section>
   );
 };
 

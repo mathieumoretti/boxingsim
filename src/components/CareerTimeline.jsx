@@ -64,7 +64,7 @@ export function mergeFresh(current, fresh) {
   return added.length ? [...added, ...current] : current;
 }
 
-const CareerTimeline = ({ boxerId, refreshTick }) => {
+const CareerTimeline = ({ boxerId, refreshTick, summaryAnchor }) => {
   const [items, setItems] = useState([]);
   const [page, setPage] = useState(1);
   const [hasNext, setHasNext] = useState(false);
@@ -122,7 +122,7 @@ const CareerTimeline = ({ boxerId, refreshTick }) => {
 
   if (isError && !items.length) {
     return (
-      <div aria-label="Career timeline" className="bg-navy-overlay border border-white/10 rounded-xl p-6 text-center mb-6">
+      <section aria-label="Career timeline" className="bg-navy-overlay border border-white/10 rounded-xl p-6 text-center mb-6">
         <p className="text-sm text-white/60 mb-3">Couldn't load the career timeline.</p>
         <button
           type="button"
@@ -131,17 +131,17 @@ const CareerTimeline = ({ boxerId, refreshTick }) => {
         >
           Retry
         </button>
-      </div>
+      </section>
     );
   }
 
   if (isLoading && !items.length) {
     return (
-      <div aria-label="Career timeline" className="bg-navy-overlay border border-white/10 rounded-xl p-6 mb-6 space-y-3">
+      <section aria-label="Career timeline" className="bg-navy-overlay border border-white/10 rounded-xl p-6 mb-6 space-y-3">
         <div className="h-4 bg-white/5 rounded animate-pulse w-1/3" />
         <div className="h-10 bg-white/5 rounded animate-pulse" />
         <div className="h-10 bg-white/5 rounded animate-pulse" />
-      </div>
+      </section>
     );
   }
 
@@ -175,7 +175,7 @@ const CareerTimeline = ({ boxerId, refreshTick }) => {
                   <div className="bg-navy-overlay border border-white/10 rounded-lg px-4 py-3">
                     <div className="flex items-baseline gap-2 flex-wrap">
                       <span className="text-[0.6rem] font-bold uppercase tracking-widest text-white/40">
-                        {gameDayLabel(item, null)}
+                        {gameDayLabel(item, summaryAnchor || null)}
                       </span>
                       <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[0.55rem] font-bold uppercase tracking-wider border ${style.badge}`}>
                         {style.label}

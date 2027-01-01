@@ -227,7 +227,11 @@ const BoxerProfile = ({ user, onLogout }) => {
           <CareerStatTrio summary={careerSummary} />
 
           {/* Curated career timeline (MAT-208) */}
-          <CareerTimeline boxerId={boxer.id} refreshTick={worldTime?.current_game_time} />
+          <CareerTimeline
+            boxerId={boxer.id}
+            refreshTick={worldTime?.current_game_time}
+            summaryAnchor={careerSummary?.career_span?.first}
+          />
 
           {/* Known rivals - AI boxers only (MAT-208) */}
           <RivalrySection boxer={boxer} />
