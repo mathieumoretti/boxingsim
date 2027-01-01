@@ -52,11 +52,15 @@ func TestClassify_GoalAchieved(t *testing.T) {
 }
 
 func TestClassify_Rivalry(t *testing.T) {
-	if got := Classify(ImportanceRules{}, EventRivalryFormed, RankInput{PreRank: 2}); got != ImportanceMinor {
-		t.Errorf("rivalry formed: got %v, want %v", got, ImportanceMinor)
+	// MAT-205: rivalry events are medium (major) importance per the issue.
+	if got := Classify(ImportanceRules{}, EventRivalryFormed, RankInput{PreRank: 2}); got != ImportanceMajor {
+		t.Errorf("rivalry formed: got %v, want %v", got, ImportanceMajor)
 	}
-	if got := Classify(ImportanceRules{}, EventRivalryEscalated, RankInput{PreRank: 2}); got != ImportanceMinor {
-		t.Errorf("rivalry escalated: got %v, want %v", got, ImportanceMinor)
+	if got := Classify(ImportanceRules{}, EventRivalryEscalated, RankInput{PreRank: 2}); got != ImportanceMajor {
+		t.Errorf("rivalry escalated: got %v, want %v", got, ImportanceMajor)
+	}
+	if got := Classify(ImportanceRules{}, EventRivalryExpired, nil); got != ImportanceMajor {
+		t.Errorf("rivalry expired: got %v, want %v", got, ImportanceMajor)
 	}
 }
 
@@ -68,7 +72,7 @@ func TestClassify_CareerMilestone(t *testing.T) {
 }
 
 func TestEventTypeValid(t *testing.T) {
-	for _, e := range []EventType{EventFightResult, EventUpset, EventRankMovement, EventRetirement, EventGoalAchieved, EventRivalryFormed, EventRivalryEscalated, EventGoalSetbackComeback, EventCareerMilestone} {
+	for _, e := range []EventType{EventFightResult, EventUpset, EventRankMovement, EventRetirement, EventGoalAchieved, EventRivalryFormed, EventRivalryEscalated, EventGoalSetbackComeback, EventCareerMilestone, EventRivalryExpired} {
 		if !e.Valid() {
 			t.Errorf("%s must be valid", e)
 		}
