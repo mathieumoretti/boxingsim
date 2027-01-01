@@ -228,6 +228,7 @@ func main() {
 	matchmakingService := service.NewMatchmakingService(
 		db.DB, boxerStore, store.NewPersonaStore(db.DB), store.NewGoalStore(db.DB),
 		fightStore, rankingsStore, store.NewSetbackStore(db.DB), upsetGap, *lg)
+	matchmakingService.SetRivalryStore(store.NewRivalryStore(db.DB)) // MAT-205: bounded rematch bonus
 	schedulingService := service.NewAISchedulingService(
 		matchmakingService, boxerStore, fightStore, eventStore, db.DB, cfg.AIScheduling, *lg)
 

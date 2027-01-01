@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"time"
@@ -37,6 +38,14 @@ const (
 	reasonAvoidHighRisk = "avoid_high_risk" // MAT-198: every candidate was high-risk while avoidance is active
 )
 
+// RivalBonusPerIntensity is the bounded utility bonus an active rivalry adds
+// per intensity point (MAT-205 §4): +0.10 at intensity 1 up to +0.30 at 3.
+// The bonus is additive on top of the engine's utility and lives in the
+// service layer — the pure engine never sees it. Bounded so that within its
+// range it can flip a marginal preference (goal-gap-sized) but never override
+// availability or a decisive fit gap.
+const RivalBonusPerIntensity = 0.10
+
 // Outcome is the result of one matchmaking run. OpponentID 0 means no
 // selection; Reason then carries the skip reason.
 type Outcome struct {
@@ -45,6 +54,14 @@ type Outcome struct {
 	Reason     string
 	Utilities  map[string]float64
 	Weights    map[string]float64
+}
+
+// rivalBonus maps a rivalry intensity to its additive utility bonus.
+func rivalBonus(intensity int) float64 {
+	if intensity <= 0 {
+		return 0
+	}
+	return RivalBonusPerIntensity * float64(intensity)
 }
 
 // MatchmakingService is the AI-versus-AI opponent selection service
@@ -60,6 +77,7 @@ type MatchmakingService struct {
 	rankingsStore *store.RankingsStore
 	setbackStore  *store.SetbackStore // MAT-198: high-risk avoidance flag (nil = filter disabled)
 	upsetGap      int                 // MAT-198: rank gap defining a "high-risk" candidate (<=0 = filter disabled)
+	rivalryStore  *store.RivalryStore // MAT-205: bounded rematch bonus source (nil = bonus disabled)
 	decisions     *DecisionService
 	logger        logger.Logger
 }
@@ -90,6 +108,13 @@ func NewMatchmakingService(
 		decisions:     NewDecisionService(db),
 		logger:        lg,
 	}
+}
+
+// SetRivalryStore wires the MAT-205 rivalry store for the bounded rematch
+// bonus. A nil store disables the bonus entirely (path inert, selection
+// identical to the pre-MAT-205 engine).
+func (s *MatchmakingService) SetRivalryStore(rs *store.RivalryStore) {
+	s.rivalryStore = rs
 }
 
 // Run selects an opponent for one AI boxer at game time now and records the
@@ -238,7 +263,7 @@ func (s *MatchmakingService) Run(ctx context.Context, boxerID int, now domain.Ga
 			BoxerID: boxerID, Reason: reason, Utilities: map[string]float64{},
 		})
 	}
-	res := matchmaking.Evaluate(matchmaking.Input{
+	engineIn := matchmaking.Input{
 		MyRank:     myRank,
 		MyLevel:    boxer.Level,
 		Aggression: persona.Aggression,
@@ -246,7 +271,15 @@ func (s *MatchmakingService) Run(ctx context.Context, boxerID int, now domain.Ga
 		RankTarget: topRankTarget(goals),
 		Candidates: engineCandidates,
 		Seed:       ai.SeedAt(domain.BoxerID(boxerID), now),
-	})
+	}
+	res := matchmaking.Evaluate(engineIn)
+	// Priority order (MAT-205 §4): availability gating → level filter → goal
+	// logic (rival_challenge/rank_target inside the engine) → utility + rival
+	// bonus. The bonus is applied HERE, in the service layer on top of the
+	// engine's scored utilities: it never re-adds an ineligible candidate and
+	// never touches the engine's core weights — eligibility and fit stay exactly
+	// as Evaluate returned them.
+	res = s.applyRivalBonus(ctx, boxerID, engineIn, res)
 	scored := scoredFromUtilities(res.Utilities)
 
 	if res.Chosen == 0 {
@@ -262,6 +295,88 @@ func (s *MatchmakingService) Run(ctx context.Context, boxerID int, now domain.Ga
 		Utilities: res.Utilities, Weights: res.Weights,
 	}
 	return s.log(ctx, rec, outcome)
+}
+
+// applyRivalBonus adds the bounded rivalry bonus (MAT-205 §4) to each engine
+// candidate's utility BEFORE selection: Utility = engineUtility +
+// RivalBonusPerIntensity * intensity, then the SAME pure ai.Decide picks the
+// argmax with its seeded tie-break. The bonus never re-adds an ineligible
+// candidate (only ids present in res.Utilities can carry it) and never
+// touches the engine's weights — eligibility and fit stay exactly as Evaluate
+// returned them. Bounded so that within its range it can flip a marginal
+// preference (goal-gap-sized) but never override availability or a decisive
+// fit gap. A nil store, no rivals, or a fetch error leaves the result exactly
+// as the engine returned it (fail-open to the pre-MAT-205 behavior).
+func (s *MatchmakingService) applyRivalBonus(ctx context.Context, boxerID int, in matchmaking.Input, res matchmaking.Result) matchmaking.Result {
+	if s.rivalryStore == nil || len(res.Utilities) == 0 {
+		return res
+	}
+	rivals, err := s.rivalryStore.ListActiveForBoxer(ctx, boxerID)
+	if err != nil {
+		s.logger.Warn("matchmaking: rival lookup failed; applying no bonus", "boxer_id", boxerID, "error", err)
+		return res
+	}
+	if len(rivals) == 0 {
+		return res
+	}
+
+	// Only candidates the engine actually scored can carry a bonus.
+	candidateIDs := make(map[int]bool, len(res.Utilities))
+	for idStr := range res.Utilities {
+		id, err := strconv.Atoi(idStr)
+		if err == nil {
+			candidateIDs[id] = true
+		}
+	}
+
+	bonusByID := make(map[int]float64, len(rivals))
+	for _, r := range rivals {
+		other := r.BoxerB
+		if other == boxerID {
+			other = r.BoxerA
+		}
+		if !candidateIDs[other] {
+			continue // rival not a viable candidate this run (e.g. level-filtered) — never re-added
+		}
+		if b := rivalBonus(r.Intensity); b > bonusByID[other] {
+			bonusByID[other] = b // strongest rivalry wins if several rows exist (shouldn't)
+		}
+	}
+	if len(bonusByID) == 0 {
+		return res
+	}
+
+	scored := make([]ai.Candidate, 0, len(in.Candidates))
+	for _, c := range in.Candidates {
+		idStr := strconv.Itoa(c.ID)
+		u, ok := res.Utilities[idStr]
+		if !ok {
+			continue // engine deemed the candidate ineligible (level filter): no utility, never re-added
+		}
+		scored = append(scored, ai.Candidate{Action: idStr, Utility: round6Utility(u + bonusByID[c.ID])})
+	}
+
+	d, err := ai.Decide(ai.Snapshot{Candidates: scored}, ai.NewRng(in.Seed))
+	if err != nil {
+		// Unreachable with a non-empty candidate set; keep the engine's result.
+		return res
+	}
+	chosen, err := strconv.Atoi(d.Chosen)
+	if err != nil {
+		return res
+	}
+	return matchmaking.Result{
+		Chosen:    chosen,
+		Reason:    res.Reason,
+		Utilities: d.Utilities,
+		Weights:   res.Weights,
+	}
+}
+
+// round6Utility rounds a post-bonus utility to 6 decimals, matching the
+// engine's internal rounding so logged utilities stay uniform.
+func round6Utility(x float64) float64 {
+	return math.Round(x*1e6) / 1e6
 }
 
 // RunBatch runs Run for the given boxers, in ascending id order, processing
