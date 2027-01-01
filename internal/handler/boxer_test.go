@@ -426,3 +426,99 @@ func TestBoxerHandler_GoalsJSON(t *testing.T) {
 		t.Fatalf("AI boxer response must contain the active goal's type/params/status, got %s", body)
 	}
 }
+
+// MAT-205: the `rivals` field on the boxer response. An AI boxer with an
+// active rivalry gets it listed (id, name, intensity, since = created_game_at);
+// a player boxer and a rival-less AI boxer both get `[]`, never null.
+func TestBoxerHandler_RivalsJSON(t *testing.T) {
+	testDB, _ := db.FreshDatabaseWithMigrations(t, "boxer_rivals", true)
+	if testDB == nil {
+		t.Skip("FreshDatabase returned nil - PostgreSQL not available")
+	}
+	ctx := context.Background()
+
+	mkBoxer := func(name string) *model.Boxer {
+		var uid int
+		if err := testDB.QueryRowContext(ctx,
+			`INSERT INTO users (username, email, hashed_password, created_at, updated_at)
+			 VALUES ($1, $2, $3, NOW(), NOW()) RETURNING id`,
+			"rivals_"+name, name+"@example.com", "hashed").Scan(&uid); err != nil {
+			t.Fatalf("create user: %v", err)
+		}
+		b := &model.Boxer{UserID: uid, Name: name, Health: 100, Energy: 100, Strength: 70, Defense: 60, Agility: 80, Level: 1}
+		if err := store.NewBoxerStore(testDB).Create(ctx, b); err != nil {
+			t.Fatalf("create boxer: %v", err)
+		}
+		return b
+	}
+
+	playerBoxer := mkBoxer("player")
+	aiBoxer := mkBoxer("rival_ai")
+	rivalBoxer := mkBoxer("rival_foe")
+	quietAI := mkBoxer("quiet_ai")
+	ps := store.NewPersonaStore(testDB)
+	for _, b := range []*model.Boxer{aiBoxer, quietAI} {
+		if err := ps.Upsert(ctx, &model.Persona{BoxerID: b.ID, Archetype: "Brawler", Aggression: 80, Discipline: 40, Ambition: 60, Caution: 30, Potential: 90}); err != nil {
+			t.Fatalf("Upsert persona for boxer %d: %v", b.ID, err)
+		}
+	}
+
+	rs := store.NewRivalryStore(testDB)
+	tx, err := testDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	since := time.Date(2030, 6, 1, 12, 0, 0, 0, time.UTC)
+	if err := rs.InsertTx(ctx, tx, rivalBoxer.ID, aiBoxer.ID, 2, since); err != nil {
+		t.Fatalf("InsertTx rivalry: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	h := NewBoxerHandler(store.NewBoxerStore(testDB), nil, ps, store.NewGoalStore(testDB), testDB, 30*24*time.Hour)
+	h.SetRivalryStore(rs)
+
+	// Player boxer: empty array, never null.
+	w := httptest.NewRecorder()
+	h.GetBoxer(w, httptest.NewRequest("GET", "/boxers/"+strconv.Itoa(playerBoxer.ID), nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GetBoxer player: %d %s", w.Code, w.Body.String())
+	}
+	if !bytes.Contains(w.Body.Bytes(), []byte(`"rivals":[]`)) {
+		t.Fatalf("player boxer response must contain \"rivals\":[], got %s", w.Body.String())
+	}
+
+	// Rival-less AI boxer: also an empty array.
+	w2 := httptest.NewRecorder()
+	h.GetBoxer(w2, httptest.NewRequest("GET", "/boxers/"+strconv.Itoa(quietAI.ID), nil))
+	if w2.Code != http.StatusOK {
+		t.Fatalf("GetBoxer quiet AI: %d %s", w2.Code, w2.Body.String())
+	}
+	if !bytes.Contains(w2.Body.Bytes(), []byte(`"rivals":[]`)) {
+		t.Fatalf("quiet AI boxer response must contain \"rivals\":[], got %s", w2.Body.String())
+	}
+
+	// AI boxer with an active rivalry: listed with name, intensity, and since.
+	w3 := httptest.NewRecorder()
+	h.GetBoxer(w3, httptest.NewRequest("GET", "/boxers/"+strconv.Itoa(aiBoxer.ID), nil))
+	if w3.Code != http.StatusOK {
+		t.Fatalf("GetBoxer rival AI: %d %s", w3.Code, w3.Body.String())
+	}
+	var env struct {
+		Data model.BoxerResponse `json:"data"`
+	}
+	if err := json.Unmarshal(w3.Body.Bytes(), &env); err != nil {
+		t.Fatalf("unmarshal response: %v (%s)", err, w3.Body.String())
+	}
+	if len(env.Data.Rivals) != 1 {
+		t.Fatalf("AI boxer should have exactly one rival, got %+v", env.Data.Rivals)
+	}
+	r := env.Data.Rivals[0]
+	if r.BoxerID != rivalBoxer.ID || r.Name != "rival_foe" || r.Intensity != 2 {
+		t.Fatalf("rival mismatch: %+v (want id %d, name rival_foe, intensity 2)", r, rivalBoxer.ID)
+	}
+	if !r.Since.Equal(since) {
+		t.Fatalf("rival since = %v, want %v", r.Since, since)
+	}
+}

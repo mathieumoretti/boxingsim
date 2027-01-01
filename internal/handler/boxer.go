@@ -26,6 +26,14 @@ type BoxerHandler struct {
 	trainingSessionStore *store.TrainingSessionStore // nil-safe: if nil, next_action omits training plans
 	fightStore           *store.FightStore           // nil-safe: if nil, available flag skips upcoming-fight fact
 	worldClock           *model.WorldClockModel      // nil-safe: if nil, available flag uses wall-clock now
+	rivalryStore         *store.RivalryStore         // MAT-205: nil-safe: if nil, rivals stays an empty array
+}
+
+// SetRivalryStore injects the rivalry store (MAT-205). Nil-safe: leaving it
+// unset simply drops the rivals field to an empty array, so existing
+// NewBoxerHandler call sites that don't set it stay unchanged.
+func (h *BoxerHandler) SetRivalryStore(rs *store.RivalryStore) {
+	h.rivalryStore = rs
 }
 
 // SetAvailabilityDeps injects the fight store and world clock used by the
@@ -170,6 +178,11 @@ func (h *BoxerHandler) enrichBoxerResponse(ctx context.Context, boxer *model.Box
 		response.ActiveGoals = []model.Goal{}
 	}
 
+	// Populate active rivals for AI boxers (MAT-205). Player boxers (no persona
+	// row), handlers without a rivalry store, and fetch errors all degrade to an
+	// empty slice (JSON []), never null.
+	response.Rivals = h.activeRivals(ctx, response)
+
 	// Read-only next_action (MAT-186): the boxer's soonest pending train-or-rest
 	// plan, whichever completes first. Nil when nothing is scheduled. A missing
 	// store or a fetch error degrades to fewer plans and never breaks GetBoxer.
@@ -260,6 +273,41 @@ func (h *BoxerHandler) activeGoals(ctx context.Context, boxerID int) []model.Goa
 		goals = []model.Goal{}
 	}
 	return goals
+}
+
+// activeRivals returns the boxer's active rivalries (MAT-205) as DTOs with the
+// rival's resolved name. Only AI boxers (persona row on the response) carry
+// rivals; player boxers, a missing store, and any fetch error degrade to an
+// empty slice: reading rivals must never break GetBoxer.
+func (h *BoxerHandler) activeRivals(ctx context.Context, response *model.BoxerResponse) []model.RivalDTO {
+	if response.Persona == nil || h.rivalryStore == nil {
+		return []model.RivalDTO{}
+	}
+	rivalries, err := h.rivalryStore.ListActiveForBoxer(ctx, response.ID)
+	if err != nil {
+		// Degrade silently: an empty rivals array is better than a failed GetBoxer.
+		return []model.RivalDTO{}
+	}
+	out := make([]model.RivalDTO, 0, len(rivalries))
+	for _, r := range rivalries {
+		otherID := r.BoxerB
+		if otherID == response.ID {
+			otherID = r.BoxerA
+		}
+		name := ""
+		if h.boxerStore != nil {
+			if other, err := h.boxerStore.GetByID(ctx, domain.BoxerID(otherID)); err == nil {
+				name = other.Name
+			}
+		}
+		out = append(out, model.RivalDTO{
+			BoxerID:   otherID,
+			Name:      name,
+			Intensity: r.Intensity,
+			Since:     r.CreatedGameAt,
+		})
+	}
+	return out
 }
 
 // currentAge returns the boxer's current age: the stored age advanced by the

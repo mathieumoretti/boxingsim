@@ -138,8 +138,9 @@ func main() {
 
 	if dbConn != nil {
 		boxerHandler = handler.NewBoxerHandler(boxerStore, scheduledEventStore, store.NewPersonaStore(dbConn.DB), store.NewGoalStore(dbConn.DB), dbConn.DB, time.Duration(cfg.Goals.MaxAgeDays)*24*time.Hour)
-		boxerHandler.SetTrainingSessionStore(trainingSessionStore)    // MAT-186: read-only next_action projection
-		boxerHandler.SetAvailabilityDeps(fightStore, worldClockModel) // MAT-191: available flag for AI boxers
+		boxerHandler.SetTrainingSessionStore(trainingSessionStore)     // MAT-186: read-only next_action projection
+		boxerHandler.SetAvailabilityDeps(fightStore, worldClockModel)  // MAT-191: available flag for AI boxers
+		boxerHandler.SetRivalryStore(store.NewRivalryStore(dbConn.DB)) // MAT-205: rivals field on boxer response
 		trainingHandler = handler.NewTrainingHandler(
 			boxerStore,
 			trainingTypeStore,
