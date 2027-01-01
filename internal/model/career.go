@@ -12,6 +12,14 @@ type CuratedItem struct {
 	Opponent   *TimelineOpponent `json:"opponent,omitempty"`
 }
 
+// CareerTimeline is the full career view served by GET /boxers/{id}/career
+// (and its /timeline alias, MAT-206): curated biography items newest-first
+// plus the computed summary block.
+type CareerTimeline struct {
+	Items   []CuratedItem `json:"items"`
+	Summary CareerSummary `json:"summary"`
+}
+
 // CareerSummary is the computed peak/career block served alongside items.
 type CareerSummary struct {
 	PeakRank      int         `json:"peak_rank"` // 0 = never ranked

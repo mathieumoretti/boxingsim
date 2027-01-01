@@ -92,6 +92,96 @@ func (s *CareerService) Timeline(ctx context.Context, boxerID int) ([]model.Time
 	return items, nil
 }
 
+// TimelineView returns the boxer's curated career view (MAT-206): labeled
+// biography items newest-first plus the computed summary block, Redis-cached
+// under a v2 key so pre-curation entries are never served. Unknown boxers
+// yield ErrBoxerNotFound; a boxer with no notable history gets empty items
+// and a zeroed summary (never an error).
+func (s *CareerService) TimelineView(ctx context.Context, boxerID int) (*model.CareerTimeline, error) {
+	if s.redis == nil {
+		return s.timelineViewFromDB(ctx, boxerID)
+	}
+
+	key := "career:timeline:v2:" + strconv.Itoa(boxerID)
+	if data, err := s.redis.Get(ctx, key).Bytes(); err == nil {
+		var view model.CareerTimeline
+		if json.Unmarshal(data, &view) == nil {
+			return &view, nil
+		}
+	}
+
+	view, err := s.timelineViewFromDB(ctx, boxerID)
+	if err != nil {
+		return nil, err // do not cache failures
+	}
+	if data, merr := json.Marshal(view); merr == nil {
+		if serr := s.redis.Set(ctx, key, data, careerCacheTTL).Err(); serr != nil {
+			s.warn("Failed to cache career timeline", "boxerID", boxerID, "error", serr)
+		}
+	}
+	return view, nil
+}
+
+// timelineViewFromDB assembles the curated view: existence check, bounded
+// fetch of both sources, curation, and best-effort opponent-name fill.
+func (s *CareerService) timelineViewFromDB(ctx context.Context, boxerID int) (*model.CareerTimeline, error) {
+	boxer, err := s.boxers.GetByID(ctx, domain.BoxerID(boxerID))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrBoxerNotFound
+		}
+		return nil, fmt.Errorf("failed to check boxer existence: %w", err)
+	}
+
+	fightPtrs, err := s.listFights(ctx, boxerID)
+	if err != nil {
+		return nil, err
+	}
+	fights := make([]model.Fight, 0, len(fightPtrs))
+	for _, f := range fightPtrs {
+		if f != nil {
+			fights = append(fights, *f)
+		}
+	}
+
+	events, err := s.listEvents(ctx, boxerID)
+	if err != nil {
+		return nil, err
+	}
+
+	items := curateTimeline(boxerID, fights, events, nil)
+
+	// Fill opponent names best-effort: unknown ids keep their "#id" label and
+	// empty Opponent.Name (same posture as the legacy timeline path).
+	oppIDs := make(map[int]bool)
+	for _, it := range items {
+		if it.Opponent != nil {
+			oppIDs[it.Opponent.ID] = true
+		}
+	}
+	names := map[int]string{}
+	if len(oppIDs) > 0 && s.boxers != nil {
+		ids := make([]int, 0, len(oppIDs))
+		for id := range oppIDs {
+			ids = append(ids, id)
+		}
+		if fetched, nerr := s.boxers.GetNames(ctx, ids); nerr == nil {
+			names = fetched
+		} else {
+			s.warn("Failed to load opponent names for career timeline", "boxerID", boxerID, "error", nerr)
+		}
+		// Re-curate with names now known so labels use real names.
+		items = curateTimeline(boxerID, fights, events, names)
+	}
+
+	summary := curateSummary(boxer, items, fights, events, names)
+	if summary.BestWin != nil && summary.BestWin.OpponentName == "" {
+		summary.BestWin.OpponentName = names[summary.BestWin.OpponentID]
+	}
+
+	return &model.CareerTimeline{Items: items, Summary: summary}, nil
+}
+
 // timelineFromDB assembles the timeline from the fight and world-event stores.
 func (s *CareerService) timelineFromDB(ctx context.Context, boxerID int) ([]model.TimelineItem, error) {
 	if s.boxers != nil {

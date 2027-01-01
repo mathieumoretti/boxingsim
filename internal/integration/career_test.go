@@ -218,3 +218,70 @@ func TestCareer(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+func TestCareerTimelineService(t *testing.T) {
+	h := newCareerE2EHarness(t)
+
+	// Seed a career window: goal event (older), completed win (newer, via
+	// seedCompletedWin → NOW), a rank_movement carrying post_rank 5, and a
+	// fight_result that must never surface as an item.
+	now := time.Now().Truncate(time.Microsecond)
+	h.seedEvent(world.Event{
+		Type: world.EventGoalAchieved, Importance: world.ImportanceMinor,
+		ActorID: h.aiID, Data: map[string]any{"goal_type": "rank_target"}, OccurredAt: now.Add(-time.Hour),
+	})
+	fightID := h.seedCompletedWin(h.aiID, h.oppID)
+	h.seedEvent(world.Event{
+		Type: world.EventRankMovement, Importance: world.ImportanceMinor,
+		ActorID: h.aiID, FightID: fightID, Data: map[string]any{"pre_rank": 9.0, "post_rank": 5.0},
+		OccurredAt: now.Add(-30 * time.Minute),
+	})
+	h.seedEvent(world.Event{
+		Type: world.EventFightResult, Importance: world.ImportanceMinor,
+		ActorID: h.aiID, FightID: fightID, OccurredAt: now,
+	})
+
+	view, err := h.svc.TimelineView(h.ctx, h.aiID)
+	require.NoError(t, err)
+	require.NotNil(t, view)
+
+	// Items: the completed fight + the goal event; fight_result excluded.
+	var types []string
+	for _, it := range view.Items {
+		types = append(types, it.Type)
+	}
+	assert.Contains(t, types, "fight")
+	assert.Contains(t, types, "goal")
+	assert.NotContains(t, types, "fight_result")
+	assert.Len(t, view.Items, 2)
+
+	// Newest first: the fight (NOW) precedes the goal event (NOW-1h).
+	assert.Equal(t, "fight", view.Items[0].Type)
+
+	// Summary computed from the same window.
+	assert.Equal(t, 5, view.Summary.PeakRank)
+	assert.GreaterOrEqual(t, view.Summary.LongestStreak, 1)
+	require.NotNil(t, view.Summary.CareerSpan)
+	assert.False(t, view.Summary.Retired)
+}
+
+func TestCareerTimeline_EmptyBoxer(t *testing.T) {
+	h := newCareerE2EHarness(t)
+
+	// bareID has no fights and no events: empty timeline, 200-shaped result.
+	view, err := h.svc.TimelineView(h.ctx, h.bareID)
+	require.NoError(t, err)
+	require.NotNil(t, view)
+	assert.Empty(t, view.Items)
+	assert.Nil(t, view.Summary.CareerSpan)
+	assert.Nil(t, view.Summary.BestWin)
+	assert.Equal(t, 0, view.Summary.PeakRank)
+	assert.False(t, view.Summary.Retired)
+}
+
+func TestCareerTimeline_UnknownBoxer(t *testing.T) {
+	h := newCareerE2EHarness(t)
+
+	_, err := h.svc.TimelineView(h.ctx, 999999)
+	assert.ErrorIs(t, err, service.ErrBoxerNotFound)
+}
