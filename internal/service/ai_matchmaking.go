@@ -308,7 +308,9 @@ func (s *MatchmakingService) Run(ctx context.Context, boxerID int, now domain.Ga
 // fit gap. A nil store, no rivals, or a fetch error leaves the result exactly
 // as the engine returned it (fail-open to the pre-MAT-205 behavior).
 func (s *MatchmakingService) applyRivalBonus(ctx context.Context, boxerID int, in matchmaking.Input, res matchmaking.Result) matchmaking.Result {
-	if s.rivalryStore == nil || len(res.Utilities) == 0 {
+	// Chosen == 0 means the engine selected nobody (skip); the bonus must not
+	// resurrect a selection the pure engine declined.
+	if s.rivalryStore == nil || res.Chosen == 0 || len(res.Utilities) == 0 {
 		return res
 	}
 	rivals, err := s.rivalryStore.ListActiveForBoxer(ctx, boxerID)
