@@ -43,21 +43,6 @@ type CareerSpan struct {
 	Last  time.Time `json:"last"`
 }
 
-// TimelineItem is one entry in a boxer's merged career timeline.
-// Kind is either "fight" (a completed fight; FightID/Opponent/Result set)
-// or "milestone" (a world event; EventID/Type/Importance/Data set).
-type TimelineItem struct {
-	Kind       string            `json:"kind"` // "fight" | "milestone"
-	OccurredAt time.Time         `json:"occurred_at"`
-	FightID    *int              `json:"fight_id,omitempty"`
-	Opponent   *TimelineOpponent `json:"opponent,omitempty"`
-	Result     *string           `json:"result,omitempty"` // "win" | "loss" | "draw"
-	EventID    *int64            `json:"event_id,omitempty"`
-	Type       *string           `json:"type,omitempty"`
-	Importance *int              `json:"importance,omitempty"`
-	Data       map[string]any    `json:"data,omitempty"`
-}
-
 // TimelineOpponent identifies the other boxer in a fight timeline item.
 type TimelineOpponent struct {
 	ID   int    `json:"id"`

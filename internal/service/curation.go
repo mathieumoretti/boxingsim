@@ -282,7 +282,10 @@ func curateSummary(boxer *model.Boxer, items []model.CuratedItem, fights []model
 		}
 	}
 
-	// Career span from the curated items' bounds.
+	// Career span from the curated items' bounds — a deliberate deviation from
+	// the spec's "full fetched set": a biography spans its memorable moments,
+	// so a history of only excluded events (e.g. rank movements) yields no
+	// span rather than one built from noise (MAT-206 review note).
 	for _, it := range items {
 		if s.CareerSpan == nil {
 			s.CareerSpan = &model.CareerSpan{First: it.OccurredAt, Last: it.OccurredAt}
@@ -333,8 +336,8 @@ func opponentPreRank(f model.Fight, myID int) int {
 	return pre1
 }
 
-// fightOccurredAt mirrors buildTimeline's time choice: end time, else
-// scheduled time, else zero.
+// fightOccurredAt is the career timeline's time choice for a fight: end
+// time, else scheduled time, else zero.
 func fightOccurredAt(f model.Fight) time.Time {
 	if f.EndTime != nil {
 		return *f.EndTime

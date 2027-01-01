@@ -101,14 +101,9 @@ func (h *CareerHandler) GetCareer(w http.ResponseWriter, r *http.Request) {
 
 	pkgerrors.WriteSuccess(w, http.StatusOK, map[string]any{
 		"items": pageItems,
-		"summary": map[string]any{
-			"peak_rank":      view.Summary.PeakRank,
-			"best_win":       view.Summary.BestWin,
-			"longest_streak": view.Summary.LongestStreak,
-			"career_span":    view.Summary.CareerSpan,
-			"retired":        view.Summary.Retired,
-			"retired_at":     view.Summary.RetiredAt,
-		},
+		// Serialize the model type directly: a field added to CareerSummary
+		// reaches the wire without handler changes (MAT-206 review).
+		"summary": view.Summary,
 		"pagination": map[string]any{
 			"page":     page,
 			"limit":    limit,

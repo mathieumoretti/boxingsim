@@ -95,6 +95,12 @@ func TestCurate_EventLabels(t *testing.T) {
 	}
 }
 
+// TestCurate_RivalryRoleResolution pins the pure role ladder: given a rivalry
+// row, each member's perspective resolves the other as opponent. Fetch-side
+// coverage (the store actually delivering target-role rows to both members)
+// is pinned by the integration test "rivalry events appear on both sides of
+// the pair" in internal/integration/career_test.go — the COALESCE filter used
+// by the generic world feed does NOT deliver them there (MAT-206 review).
 func TestCurate_RivalryRoleResolution(t *testing.T) {
 	ev := store.WorldEvent{
 		ID: 7, Type: world.EventRivalryFormed, Importance: world.ImportanceMinor,

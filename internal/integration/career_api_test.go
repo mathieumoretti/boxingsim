@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -191,7 +193,10 @@ func TestCareerHandler_Bounds(t *testing.T) {
 }
 
 // TestCareerHandler_AliasParity proves /boxers/{id}/timeline is the same
-// surface as /boxers/{id}/career: identical data for the same fixture.
+// surface as /boxers/{id}/career: identical data for the same fixture. The
+// httptest requests carry the alias path so the handler's id extraction runs
+// against the real route shape; the mux registration itself is pinned by
+// TestCareerTimelineRouteRegistered (cmd/server wiring).
 func TestCareerHandler_AliasParity(t *testing.T) {
 	h, api := newCareerAPIHarness(t)
 
@@ -212,4 +217,15 @@ func TestCareerHandler_AliasParity(t *testing.T) {
 
 	assert.Equal(t, get(fmt.Sprintf("/boxers/%d/career", h.aiID)),
 		get(fmt.Sprintf("/boxers/%d/timeline", h.aiID)))
+}
+
+// TestCareerTimelineRouteRegistered pins the MAT-206 alias in the real server
+// wiring: cmd/server/main.go must register GET /boxers/{id}/timeline. Deleting
+// that registration fails this test (it parses main.go's source), which the
+// handler-level parity test alone cannot catch.
+func TestCareerTimelineRouteRegistered(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "cmd", "server", "main.go"))
+	require.NoError(t, err)
+	assert.Contains(t, string(src), `"/boxers/{id}/timeline"`,
+		"cmd/server/main.go must register the MAT-206 /timeline alias")
 }
