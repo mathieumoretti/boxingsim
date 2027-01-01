@@ -2,6 +2,39 @@ package model
 
 import "time"
 
+// CuratedItem is one biography entry on a boxer's career timeline (MAT-206).
+type CuratedItem struct {
+	OccurredAt time.Time         `json:"occurred_at"`
+	Type       string            `json:"type"` // fight | upset | milestone | goal | setback | retirement | rivalry
+	Label      string            `json:"label"`
+	Importance int               `json:"importance"`
+	FightID    *int              `json:"fight_id,omitempty"`
+	Opponent   *TimelineOpponent `json:"opponent,omitempty"`
+}
+
+// CareerSummary is the computed peak/career block served alongside items.
+type CareerSummary struct {
+	PeakRank      int         `json:"peak_rank"` // 0 = never ranked
+	BestWin       *BestWin    `json:"best_win"`
+	LongestStreak int         `json:"longest_streak"`
+	CareerSpan    *CareerSpan `json:"career_span"` // nil when no items
+	Retired       bool        `json:"retired"`
+	RetiredAt     *time.Time  `json:"retired_at"`
+}
+
+// BestWin is the highest-ranked opponent a boxer beat (MAT-206 summary).
+type BestWin struct {
+	OpponentID   int    `json:"opponent_id"`
+	OpponentName string `json:"opponent_name"`
+	FightID      int    `json:"fight_id"`
+}
+
+// CareerSpan bounds a boxer's timeline by game time (MAT-206 summary).
+type CareerSpan struct {
+	First time.Time `json:"first"`
+	Last  time.Time `json:"last"`
+}
+
 // TimelineItem is one entry in a boxer's merged career timeline.
 // Kind is either "fight" (a completed fight; FightID/Opponent/Result set)
 // or "milestone" (a world event; EventID/Type/Importance/Data set).
