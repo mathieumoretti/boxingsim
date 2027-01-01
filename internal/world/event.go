@@ -26,6 +26,10 @@ const (
 	// after a fight (MAT-199). The taxonomy CHECK was widened in migration
 	// 00028.
 	EventCareerMilestone EventType = "career_milestone"
+
+	// EventRivalryExpired is emitted when an active rivalry lapses without a
+	// rematch (MAT-205). The taxonomy CHECK was widened in migration 00029.
+	EventRivalryExpired EventType = "rivalry_expired"
 )
 
 // validEventTypes lists the closed set; anything else is rejected.
@@ -41,6 +45,8 @@ var validEventTypes = map[EventType]bool{
 	EventGoalSetbackComeback: true, // MAT-198 (migration 00025 widened the CHECK)
 
 	EventCareerMilestone: true, // MAT-199 (migration 00028 widened the CHECK)
+
+	EventRivalryExpired: true, // MAT-205 (migration 00029 widened the CHECK)
 }
 
 // Valid reports whether t is one of the closed taxonomy members.

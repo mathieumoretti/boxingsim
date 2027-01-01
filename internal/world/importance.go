@@ -85,8 +85,8 @@ func Classify(rules ImportanceRules, t EventType, in any) Importance {
 		return ImportanceMajor // every retirement is at least major
 	case EventGoalAchieved:
 		return ImportanceMinor
-	case EventRivalryFormed, EventRivalryEscalated:
-		return ImportanceMinor
+	case EventRivalryFormed, EventRivalryEscalated, EventRivalryExpired:
+		return ImportanceMajor // rivalry events are medium importance (MAT-205)
 	case EventCareerMilestone:
 		return ImportanceMajor // milestones are major by definition (MAT-199)
 	default:

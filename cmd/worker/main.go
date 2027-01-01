@@ -228,6 +228,7 @@ func main() {
 	matchmakingService := service.NewMatchmakingService(
 		db.DB, boxerStore, store.NewPersonaStore(db.DB), store.NewGoalStore(db.DB),
 		fightStore, rankingsStore, store.NewSetbackStore(db.DB), upsetGap, *lg)
+	matchmakingService.SetRivalryStore(store.NewRivalryStore(db.DB)) // MAT-205: bounded rematch bonus
 	schedulingService := service.NewAISchedulingService(
 		matchmakingService, boxerStore, fightStore, eventStore, db.DB, cfg.AIScheduling, *lg)
 
@@ -267,6 +268,15 @@ func main() {
 	eventProcessor.SetMilestoneService(milestoneService) // MAT-199
 	milestoneService.SetWorldEvents(worldEventStore)     // MAT-181
 	milestoneService.SetNewsEmitter(newsEmitter)         // MAT-192
+
+	// MAT-205: Initialize the rivalry service for post-fight rivalry
+	// formation/escalation/decay (pair-level, once per fight).
+	rivalryService := service.NewRivalryService(
+		db.DB, boxerStore, store.NewPersonaStore(db.DB), fightStore,
+		store.NewRivalryStore(db.DB), *lg)
+	eventProcessor.SetRivalryService(rivalryService) // MAT-205
+	rivalryService.SetWorldEvents(worldEventStore)   // MAT-181
+	rivalryService.SetNewsEmitter(newsEmitter)       // MAT-192 (no templates until MAT-206)
 
 	// MAT-143: Initialize cleanup service for old failed events
 	cleanupService := service.NewEventCleanupService(eventStore, fightStore, cfg.Events.Cleanup, lg)

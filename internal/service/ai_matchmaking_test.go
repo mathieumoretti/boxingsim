@@ -126,7 +126,7 @@ func addRestEvent(t *testing.T, database *sql.DB, boxerID int) {
 // world default of 3).
 func newMatchmakingService(t *testing.T, database *sql.DB) *MatchmakingService {
 	t.Helper()
-	return NewMatchmakingService(
+	svc := NewMatchmakingService(
 		database,
 		store.NewBoxerStore(database),
 		store.NewPersonaStore(database),
@@ -137,6 +137,8 @@ func newMatchmakingService(t *testing.T, database *sql.DB) *MatchmakingService {
 		world.DefaultImportanceRules.UpsetMinRankGap,
 		*logger.New("matchmaking_test"),
 	)
+	svc.SetRivalryStore(store.NewRivalryStore(database)) // MAT-205
+	return svc
 }
 
 // createAIBoxerWithWins inserts an AI boxer with an explicit career record so a
@@ -648,5 +650,129 @@ func TestRunBatch_ErrorIsolation(t *testing.T) {
 	}
 	if good.OpponentID == 0 {
 		t.Fatalf("subject OpponentID = 0 (reason %q), want a selection", good.Reason)
+	}
+}
+
+// ============================================================================
+// MAT-205: bounded rival bonus in candidate selection
+// ============================================================================
+
+// seedRivalry inserts a rivalry row directly (fixture state; the formation
+// path is covered by the rivalry integration tests).
+func seedRivalry(t *testing.T, database *sql.DB, a, b, intensity int) {
+	t.Helper()
+	rs := store.NewRivalryStore(database)
+	ctx := context.Background()
+	tx, err := database.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback() }() //nolint:errcheck
+	if err := rs.InsertTx(ctx, tx, a, b, intensity, time.Now()); err != nil {
+		t.Fatalf("seed rivalry (%d,%d): %v", a, b, err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+}
+
+// TestRun_RivalBonusFlipsMarginalSelection pins the bounded bonus's whole
+// purpose: a rival whose base utility is marginally LOWER than another
+// candidate's is selected once the intensity-3 bonus (0.30) outweighs the gap.
+// Fixture math: identical stats, so fit ties; the rival_challenge goal on X
+// lifts its goal component by exactly 0.3*(1.0-0.5)=0.15 — strictly inside
+// the bonus range, so base selection is X and the flip is deterministic.
+func TestRun_RivalBonusFlipsMarginalSelection(t *testing.T) {
+	t.Parallel()
+	database := setupMatchmakingTest(t)
+	aiUserID := createAIUser(t, database)
+
+	subject := createAIBoxer(t, database, aiUserID, "MM RB Subject", 10, 0, 100)
+	favored := createAIBoxer(t, database, aiUserID, "MM RB Favored", 10, 0, 100)
+	rival := createAIBoxer(t, database, aiUserID, "MM RB Rival", 10, 0, 100)
+	addPersona(t, database, subject, 50, 50)
+	addPersona(t, database, favored, 50, 50)
+	addPersona(t, database, rival, 50, 50)
+	addGoal(t, database, subject, "rank_target", map[string]any{"criterion": "overall", "rank": 5})
+	addGoal(t, database, subject, "rival_challenge", map[string]any{"boxer_id": favored})
+
+	// Baseline (no rivalry): the goal-targeted candidate wins on base utility.
+	baseSvc := newMatchmakingService(t, database)
+	base := runMatchmaking(t, baseSvc, subject)
+	if base.OpponentID != favored {
+		t.Fatalf("baseline OpponentID = %d, want favored %d (fixture must start non-rival)", base.OpponentID, favored)
+	}
+
+	// Same fixtures, fresh DB semantics: rival seeded at max intensity flips it.
+	seedRivalry(t, database, subject, rival, 3)
+	flipSvc := newMatchmakingService(t, database)
+	outcome := runMatchmaking(t, flipSvc, subject)
+	if outcome.OpponentID != rival {
+		t.Fatalf("OpponentID = %d, want rival %d (0.30 bonus must outweigh the 0.15 goal gap; favored=%d)",
+			outcome.OpponentID, rival, favored)
+	}
+	row := lastDecision(t, database, subject)
+	if row.Action != "select_opponent" || row.OpponentID != fmt.Sprintf("%d", rival) {
+		t.Fatalf("decision = (%q, opponent %q), want (select_opponent, %d)", row.Action, row.OpponentID, rival)
+	}
+}
+
+// TestRun_RivalNeverResurrectsUnavailableCandidate: the subject's rival has a
+// scheduled upcoming fight, so availability gating (MAT-191) excludes it from
+// candidate generation before scoring. Even at max intensity the bonus must
+// not bring it back — rivalries are preferences, never gates.
+func TestRun_RivalNeverResurrectsUnavailableCandidate(t *testing.T) {
+	t.Parallel()
+	database := setupMatchmakingTest(t)
+	aiUserID := createAIUser(t, database)
+
+	subject := createAIBoxer(t, database, aiUserID, "MM RG Subject", 10, 0, 100)
+	rival := createAIBoxer(t, database, aiUserID, "MM RG Rival", 10, 0, 100)
+	other := createAIBoxer(t, database, aiUserID, "MM RG Other", 10, 0, 100)
+	addPersona(t, database, subject, 50, 50)
+	addPersona(t, database, rival, 50, 50)
+	addPersona(t, database, other, 50, 50)
+	addGoal(t, database, subject, "rank_target", map[string]any{"criterion": "overall", "rank": 5})
+
+	seedRivalry(t, database, subject, rival, 3)
+	// The rival's only scheduled fight is with a third boxer far into the
+	// future relative to matchmakingNow... but `addScheduledFight` books at
+	// 2027-01-15, after matchmakingNow (2026-12-25), so the rival is
+	// unavailable via the upcoming-fight gate.
+	addScheduledFight(t, database, rival, createAIBoxer(t, database, aiUserID, "MM RG Placeholder", 10, 0, 100))
+
+	svc := newMatchmakingService(t, database)
+	outcome := runMatchmaking(t, svc, subject)
+	if outcome.OpponentID == rival {
+		t.Fatal("unavailable rival was selected despite the bonus — rivalries must never override availability")
+	}
+	row := lastDecision(t, database, subject)
+	for _, c := range row.Candidates {
+		if c.ID == rival {
+			t.Fatalf("unavailable rival %d appears in logged candidates: %+v", rival, row.Candidates)
+		}
+	}
+	if outcome.OpponentID != other {
+		t.Fatalf("OpponentID = %d, want the available candidate %d", outcome.OpponentID, other)
+	}
+}
+
+// TestRun_NoRivalryPathUnchanged: with no rivalry rows the bonus code path is
+// inert — selection matches the pure engine and utilities stay in range.
+func TestRun_NoRivalryPathUnchanged(t *testing.T) {
+	t.Parallel()
+	database := setupMatchmakingTest(t)
+	aiUserID := createAIUser(t, database)
+	subject, candidate := readyPair(t, database, aiUserID)
+
+	svc := newMatchmakingService(t, database)
+	outcome := runMatchmaking(t, svc, subject)
+	if outcome.OpponentID != candidate {
+		t.Fatalf("OpponentID = %d, want %d (single candidate, no rivalries)", outcome.OpponentID, candidate)
+	}
+	for _, u := range outcome.Utilities {
+		if u > 1.0+1e-9 || u < 0 {
+			t.Fatalf("utility %v outside [0,1] — without rivals the score must be untouched", u)
+		}
 	}
 }

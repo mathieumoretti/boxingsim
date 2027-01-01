@@ -40,6 +40,17 @@ type AIBoxerSummary struct {
 	Retired     bool    `json:"retired"`
 }
 
+// RivalDTO is one active rivalry on a boxer's response (MAT-205): the rival
+// boxer, the rivalry intensity (1-3), and the game time the current state was
+// formed/last updated. Player boxers never carry rivals; AI boxers with no
+// rivalries get an empty array.
+type RivalDTO struct {
+	BoxerID   int       `json:"boxer_id"`
+	Name      string    `json:"name"`
+	Intensity int       `json:"intensity"`
+	Since     time.Time `json:"since"` // created_game_at of the rivalry
+}
+
 // Traits are the persona's behavioral trait values (MAT-180).
 type Traits struct {
 	Aggression float64 `json:"aggression"`

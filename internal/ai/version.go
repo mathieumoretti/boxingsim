@@ -21,6 +21,7 @@ const (
 	SubsystemFightExecution    Subsystem = "fight_execution" // MAT-194: AI fight execution in the worker
 	SubsystemSetbacks          Subsystem = "setbacks"        // MAT-198: setback reactions + comeback gate
 	SubsystemMilestones        Subsystem = "milestones"      // MAT-199: post-fight career milestone detection
+	SubsystemRivalries         Subsystem = "rivalries"       // MAT-205: rivalry formation/escalation/decay
 )
 
 // One algorithm version per subsystem (semver). Bumping is a deliberate
@@ -36,6 +37,7 @@ const (
 	VersionFightExecution    = "1.0.0"
 	VersionSetbacks          = "1.0.0"
 	VersionMilestones        = "1.0.0"
+	VersionRivalries         = "1.0.0"
 )
 
 // ErrUnknownSubsystem is returned when an operation references a subsystem
@@ -47,7 +49,7 @@ func (s Subsystem) Valid() bool {
 	switch s {
 	case SubsystemPersonaGeneration, SubsystemDevelopment, SubsystemGoals,
 		SubsystemDecisionScoring, SubsystemMatchmaking, SubsystemCondition, SubsystemRetirement,
-		SubsystemFightExecution, SubsystemSetbacks, SubsystemMilestones:
+		SubsystemFightExecution, SubsystemSetbacks, SubsystemMilestones, SubsystemRivalries:
 		return true
 	default:
 		return false
@@ -67,6 +69,7 @@ func AllSubsystems() []Subsystem {
 		SubsystemFightExecution,
 		SubsystemSetbacks,
 		SubsystemMilestones,
+		SubsystemRivalries,
 	}
 }
 
@@ -94,6 +97,8 @@ func Version(s Subsystem) (string, error) {
 		return VersionSetbacks, nil
 	case SubsystemMilestones:
 		return VersionMilestones, nil
+	case SubsystemRivalries:
+		return VersionRivalries, nil
 	default:
 		return "", ErrUnknownSubsystem
 	}
