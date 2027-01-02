@@ -15,9 +15,14 @@ import CareerRecord from './CareerRecord';
 import StatsOverview from './StatsOverview';
 import CurrentStatus from './CurrentStatus';
 import RecentActivity from './RecentActivity';
+import CareerSection from './CareerSection';
+import CareerStatTrio from './CareerStatTrio';
+import CareerTimeline from './CareerTimeline';
+import RivalrySection from './RivalrySection';
 import { ErrorDisplay } from './ErrorDisplay';
 import { fetchBoxer, fetchUpcomingFight } from '../api/fights';
 import { fetchWorldTime } from '../api/world';
+import { fetchCareerTimeline } from '../api/career';
 import { getUserErrorMessage } from '../utils/errorMessages';
 import NextFight from './NextFight';
 
@@ -28,6 +33,7 @@ const BoxerProfile = ({ user, onLogout }) => {
   const [boxer, setBoxer] = useState(null);
   const [upcomingFight, setUpcomingFight] = useState(null);
   const [worldTime, setWorldTime] = useState(null);
+  const [careerSummary, setCareerSummary] = useState(null);
   const [error, setError] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -57,16 +63,29 @@ const BoxerProfile = ({ user, onLogout }) => {
     setError(null);
 
     try {
-      // Load boxer, upcoming fight, and world time in parallel
+      // Load boxer, upcoming fight, world time, and career summary in parallel.
+      // The timeline items themselves are fetched by CareerTimeline; here we
+      // only need the computed summary block for the stat trio.
       await Promise.all([
         loadBoxerData(boxerIdParam),
         loadUpcomingFight(boxerIdParam),
-        loadWorldTime()
+        loadWorldTime(),
+        loadCareerSummary(boxerIdParam)
       ]);
     } catch (err) {
       setError(getUserErrorMessage(err, 'general'));
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const loadCareerSummary = async (id) => {
+    try {
+      const res = await fetchCareerTimeline(id, { page: 1, limit: 30 });
+      setCareerSummary(res.summary || null);
+    } catch (err) {
+      // Career summary is best-effort; the timeline section handles its own errors.
+      console.debug('Failed to load career summary:', err.message);
     }
   };
 
@@ -200,6 +219,22 @@ const BoxerProfile = ({ user, onLogout }) => {
           <section aria-label="Current status">
             <CurrentStatus boxer={boxer} worldTime={worldTime} />
           </section>
+
+          {/* Career direction - goal line, stage, persona descriptor (MAT-208) */}
+          <CareerSection boxer={boxer} summary={careerSummary} />
+
+          {/* Career highlights - peak rank / streak / best win (MAT-208) */}
+          <CareerStatTrio summary={careerSummary} />
+
+          {/* Curated career timeline (MAT-208) */}
+          <CareerTimeline
+            boxerId={boxer.id}
+            refreshTick={worldTime?.current_game_time}
+            summaryAnchor={careerSummary?.career_span?.first}
+          />
+
+          {/* Known rivals - AI boxers only (MAT-208) */}
+          <RivalrySection boxer={boxer} />
 
           {/* Recent Activity Timeline */}
           <section aria-label="Recent activity timeline">

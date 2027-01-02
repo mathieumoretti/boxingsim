@@ -87,4 +87,6 @@ snapshots/
 # =============================================================================
 .claude/
 docs/superpowers/*
+.superpowers/
+.impeccable/config.json
 
