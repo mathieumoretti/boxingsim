@@ -221,7 +221,7 @@ const BoxerProfile = ({ user, onLogout }) => {
           </section>
 
           {/* Career direction - goal line, stage, persona descriptor (MAT-208) */}
-          <CareerSection boxer={boxer} />
+          <CareerSection boxer={boxer} summary={careerSummary} />
 
           {/* Career highlights - peak rank / streak / best win (MAT-208) */}
           <CareerStatTrio summary={careerSummary} />

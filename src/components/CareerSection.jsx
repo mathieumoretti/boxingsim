@@ -56,10 +56,13 @@ function currentGoal(boxer) {
   return goals.reduce((best, g) => ((g.priority || 0) > (best.priority || 0) ? g : best), goals[0]);
 }
 
-const CareerSection = ({ boxer }) => {
+const CareerSection = ({ boxer, summary }) => {
   if (!boxer) return null;
 
-  const retired = Boolean(boxer.retired_at);
+  // The timeline summary's retired flag is authoritative when present (MAT-187
+  // retires AI boxers on a worker path that may stamp retirement without the
+  // boxer record's retired_at being set).
+  const retired = Boolean(boxer.retired_at || (summary && summary.retired));
   const goal = retired ? null : currentGoal(boxer);
   const sentence = goalSentence(goal);
   const descriptor = personaStyleDescriptor(boxer.persona);

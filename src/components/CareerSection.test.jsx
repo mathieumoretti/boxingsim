@@ -7,6 +7,14 @@ import { screen } from '@testing-library/react';
 import renderWithProviders, { mockBoxer } from '../test/render';
 import CareerSection, { goalSentence } from './CareerSection';
 
+const mockSummary = {
+  peak_rank: 3,
+  best_win: null,
+  longest_streak: 12,
+  career_span: { first: '2026-01-01T00:00:00Z', last: '2027-01-01T00:00:00Z' },
+  retired: false,
+};
+
 const aiBoxer = {
   ...mockBoxer,
   career_stage: 'rising',
@@ -85,6 +93,14 @@ describe('CareerSection', () => {
   it('renders nothing when boxer is null', () => {
     const { container } = renderWithProviders(<CareerSection boxer={null} />);
     expect(container.innerHTML).toBe('');
+  });
+
+  it('shows retirement treatment when the summary flag says retired (review finding 3)', () => {
+    renderWithProviders(
+      <CareerSection boxer={aiBoxer} summary={{ ...mockSummary, retired: true }} />
+    );
+    expect(screen.getByText('Retired')).toBeTruthy();
+    expect(screen.queryByText('Reach rank #5')).toBeNull();
   });
 
   it('falls back to "Active goal" for a goal with empty params instead of crashing', () => {

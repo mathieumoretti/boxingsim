@@ -140,6 +140,66 @@ describe('CareerTimeline', () => {
     expect(screen.getByText('First event')).toBeTruthy();
   });
 
+  it('keeps the pagination cursor after a refresh merge so load-more advances (review finding 2)', async () => {
+    fetchCareerTimeline
+      .mockResolvedValueOnce(pageResponse([item({ label: 'First event', occurred_at: '2026-01-15T12:00:00Z' })], true, 1))
+      .mockResolvedValueOnce(pageResponse([item({ label: 'Second event', occurred_at: '2026-01-10T09:00:00Z' })], false, 2));
+
+    const { rerender } = renderWithProviders(<CareerTimeline boxerId={7} />);
+
+    const button = await screen.findByRole('button', { name: /load more/i });
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.getByText('Second event')).toBeTruthy());
+
+    // World clock ticks while pages 1-2 are loaded.
+    fetchCareerTimeline.mockResolvedValue(pageResponse([item({ label: 'Fresh event', occurred_at: '2026-01-20T12:00:00Z' })], true, 1));
+    rerender(<CareerTimeline boxerId={7} refreshTick="t1" />);
+    await waitFor(() => expect(screen.getByText('Fresh event')).toBeTruthy());
+
+    // Load more must request page 3, not re-fetch page 2.
+    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    await waitFor(() => expect(fetchCareerTimeline).toHaveBeenLastCalledWith(7, { page: 3, limit: 30 }));
+  });
+
+  it('keeps twin items distinct when they differ only by fight id or opponent (review finding 1)', async () => {
+    fetchCareerTimeline.mockResolvedValue(pageResponse([
+      item({ type: 'setback', label: 'Setback and comeback', occurred_at: '2026-01-15T12:00:00Z', fight_id: 1 }),
+      item({ type: 'setback', label: 'Setback and comeback', occurred_at: '2026-01-15T12:00:00Z', fight_id: 2 }),
+    ]));
+
+    const { rerender } = renderWithProviders(<CareerTimeline boxerId={7} />);
+    await waitFor(() => expect(screen.getAllByText('Setback and comeback')).toHaveLength(2));
+
+    // A refresh that returns the same twins must not collapse them to one.
+    fetchCareerTimeline.mockResolvedValue(pageResponse([
+      item({ type: 'setback', label: 'Setback and comeback', occurred_at: '2026-01-15T12:00:00Z', fight_id: 1 }),
+      item({ type: 'setback', label: 'Setback and comeback', occurred_at: '2026-01-15T12:00:00Z', fight_id: 2 }),
+    ]));
+    rerender(<CareerTimeline boxerId={7} refreshTick="t1" />);
+
+    await waitFor(() => expect(fetchCareerTimeline).toHaveBeenCalledTimes(2));
+    expect(screen.getAllByText('Setback and comeback')).toHaveLength(2);
+  });
+
+  it('keeps twin items distinct when they differ only by opponent (review finding 1)', async () => {
+    fetchCareerTimeline.mockResolvedValue(pageResponse([
+      item({ type: 'setback', label: 'Setback and comeback', occurred_at: '2026-01-15T12:00:00Z', opponent: { id: 7, name: 'Viktor Kane' } }),
+      item({ type: 'setback', label: 'Setback and comeback', occurred_at: '2026-01-15T12:00:00Z', opponent: { id: 9, name: 'Andre Boyd' } }),
+    ]));
+
+    const { rerender } = renderWithProviders(<CareerTimeline boxerId={7} />);
+    await waitFor(() => expect(screen.getAllByText('Setback and comeback')).toHaveLength(2));
+
+    fetchCareerTimeline.mockResolvedValue(pageResponse([
+      item({ type: 'setback', label: 'Setback and comeback', occurred_at: '2026-01-15T12:00:00Z', opponent: { id: 7, name: 'Viktor Kane' } }),
+      item({ type: 'setback', label: 'Setback and comeback', occurred_at: '2026-01-15T12:00:00Z', opponent: { id: 9, name: 'Andre Boyd' } }),
+    ]));
+    rerender(<CareerTimeline boxerId={7} refreshTick="t1" />);
+
+    await waitFor(() => expect(fetchCareerTimeline).toHaveBeenCalledTimes(2));
+    expect(screen.getAllByText('Setback and comeback')).toHaveLength(2);
+  });
+
   it('refreshes page 1 on refreshTick change and merges without duplicating', async () => {
     fetchCareerTimeline.mockResolvedValue(pageResponse([item({ label: 'First event', occurred_at: '2026-01-15T12:00:00Z' })]));
 

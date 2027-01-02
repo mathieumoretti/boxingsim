@@ -27,9 +27,14 @@ export const TIMELINE_TYPE_STYLES = {
 
 const DEFAULT_STYLE = TIMELINE_TYPE_STYLES.milestone;
 
-/** Stable identity for a curated item (the API gives no id). */
+/**
+ * Stable identity for a curated item (the API gives no id). Fight id and
+ * opponent id are included because the backend emits constant labels like
+ * "Setback and comeback" for every setback — two distinct events at the same
+ * game-time stamp must not collapse into one.
+ */
 function itemKey(item) {
-  return `${item.occurred_at}|${item.type}|${item.label}`;
+  return `${item.occurred_at}|${item.type}|${item.label}|${item.fight_id || ''}|${(item.opponent && item.opponent.id) || ''}`;
 }
 
 /**
@@ -84,8 +89,11 @@ const CareerTimeline = ({ boxerId, refreshTick, summaryAnchor }) => {
         }
         return res.items || [];
       });
+      // Only advance the pagination cursor for loads that actually fetch a new
+      // page; a refresh merge of page 1 must not rewind the cursor (the user's
+      // next "load more" would re-fetch page 2 instead of advancing to 3).
       setHasNext(Boolean(res.pagination && res.pagination.has_next));
-      setPage(targetPage);
+      if (mode !== 'merge') setPage(targetPage);
       setIsError(false);
     } catch (err) {
       console.error('Failed to load career timeline:', err);
@@ -163,10 +171,10 @@ const CareerTimeline = ({ boxerId, refreshTick, summaryAnchor }) => {
           <div aria-hidden="true" className="absolute left-2 top-2 bottom-2 w-0.5 rounded bg-gradient-to-b from-victory-gold via-accent-purple/40 to-transparent" />
 
           <ol className="space-y-3 list-none m-0 p-0">
-            {items.map((item, idx) => {
+            {items.map((item) => {
               const style = TIMELINE_TYPE_STYLES[item.type] || DEFAULT_STYLE;
               return (
-                <li key={itemKey(item) + idx} className="relative">
+                <li key={itemKey(item)} className="relative">
                   {/* Dot */}
                   <span
                     aria-hidden="true"
